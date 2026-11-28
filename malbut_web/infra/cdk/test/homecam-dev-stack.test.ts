@@ -121,7 +121,7 @@ test("builds only an exact ARM64 Git commit into the scoped ECR repository", () 
   assert.ok(project);
   const buildSpec = JSON.stringify(project.Properties?.Source?.BuildSpec);
   assert.match(buildSpec, /\^\[0-9a-f\]\{40\}\$/);
-  assert.match(buildSpec, /SWM-malbut\/malbut\.git/);
+  assert.match(buildSpec, /hyenje\/jake\.git/);
   assert.match(buildSpec, /--platform linux\/arm64/);
   assert.match(buildSpec, /Architecture/);
   assert.doesNotMatch(buildSpec, /GIT_URL|REPOSITORY_URI/);

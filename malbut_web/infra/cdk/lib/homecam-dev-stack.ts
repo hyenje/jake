@@ -602,7 +602,7 @@ export class HomecamDevStack extends Stack {
               ] : [
               "printf '%s' \"$GIT_SHA\" | grep -Eq '^[0-9a-f]{40}$'",
               "git init /tmp/malbut-source",
-              "git -C /tmp/malbut-source remote add origin https://github.com/SWM-malbut/malbut.git",
+              "git -C /tmp/malbut-source remote add origin https://github.com/hyenje/jake.git",
               "git -C /tmp/malbut-source fetch --depth=1 origin \"$GIT_SHA\"",
               "git -C /tmp/malbut-source checkout --detach FETCH_HEAD",
               "test \"$(git -C /tmp/malbut-source rev-parse HEAD)\" = \"$GIT_SHA\"",
