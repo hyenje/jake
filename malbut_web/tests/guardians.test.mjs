@@ -155,7 +155,7 @@ test("guardians join by link only: no email invites, the invite page asks for a 
   for (const label of ["보호자 초대 링크", "초대 링크 만들기", "링크 복사", "공유하기", "링크 취소", "소유자 넘기기"]) {
     assert.ok(guardiansUi.includes(label), label);
   }
-  for (const label of ["보호자로 등록됐어요", "이미 이 말벗의 보호자예요", "초대 링크를 쓸 수 없어요", "이 휴대폰에서 낙상 알림 받기"]) {
+  for (const label of ["보호자로 등록됐어요", "이미 이 말벗의 보호자예요", "초대 링크를 쓸 수 없어요", "이 휴대폰에서 홈캠 알림 받기"]) {
     assert.ok(screen.includes(label), label);
   }
 });

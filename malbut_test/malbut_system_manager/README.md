@@ -1,7 +1,7 @@
 # Malbut System Manager
 
 로봇의 기능 요청을 **검증하고, 실행 자원을 중재하며, 완료·취소 결과를 전달하는 미션 관리자**입니다.
-웹 브리지·음성 Agent·Agent의 낙상 규칙은 같은 진입점으로 요청하고,
+웹 브리지·음성 Agent는 같은 진입점으로 요청하고,
 관리자는 등록된 기능의 ROS Action 또는 Service를 실행합니다.
 
 사람을 찾거나 경로를 계산하는 알고리즘은 각 기능과 Nav2에 남겨 둡니다.
@@ -15,7 +15,7 @@
 
 ```mermaid
 flowchart TB
-    C["웹 브리지 · Agent(대화 · 낙상 규칙)"]
+    C["웹 브리지 · Agent"]
     N["SystemManagerNode"]
     R["ManifestRegistry"]
     S["MissionScheduler"]
@@ -67,8 +67,8 @@ flowchart TB
 
 일반 대화는 `owner_goal_id`를 비운다. `BASE`만 사용하는 이동과는 병행한다.
 `SPEAKER` 미션이 실행·대기 중이면 일반 발화는 `stopped`로 종료한다.
-낙상 확인 등 소유 미션의 발화에는 **하위 Action Goal UUID의 32자리 hex**를
-넣는다. Manager가 현재 실행 세대와 `SPEAKER` 소유권을 검증하므로 해당 질문은
+`SPEAKER`를 소유한 미션의 발화에는 **하위 Action Goal UUID의 32자리 hex**를
+넣는다. Manager가 현재 실행 세대와 `SPEAKER` 소유권을 검증하므로 해당 발화는
 부모 미션과 충돌하지 않는다. 소유자 없는 `CONFIRMATION`과 오래된 Goal은 거절한다.
 
 새 `SPEAKER` 미션은 앞선 음성에 중지를 요청한 뒤 실제 종료 상태를 받아야
@@ -79,7 +79,6 @@ flowchart TB
 
 `accepted` 상태는 Manager의 발화 접수만 뜻한다. 정상 재생 완료는 여전히
 `finished`뿐이다. STT는 `accepted`를 재생 시작이나 입력 차단 해제로 해석하지 않는다.
-낙상 판단은 마무리 문장의 접수 또는 실패 확인 후 전달하며, 재생 완료까지 기다리지 않는다.
 
 TTS가 없으면 발화는 `failed`다. `speech_playback_timeout_s`(기본 180초) 내에
 종료를 받지 못해도 `failed`를 알리고 중지를 요청하되 실제 종료 전에는 스피커를
@@ -134,8 +133,6 @@ Topic을 구독하기 위해 미션으로 등록하지 않습니다.
 | `relocalize` | `/relocalize` | NORMAL | BASE |
 | `patrol` | `/patrol` | LOW | BASE |
 | `manual_drive` | `/assisted_teleop` | URGENT | BASE |
-| `fall_confirmation` | `/malbut/agent/confirm_situation` | HIGH | BASE·SPEAKER |
-| `fall_approach` | `/malbut/falls/approach` | HIGH | BASE |
 | `get_weather` | `/malbut/weather/get` | NORMAL | 없음 |
 | `set_weather_location` | `/malbut/weather/location/set` | NORMAL | 없음 |
 | `recovery` | `/malbut/bringup/recover` | URGENT | BASE·SPEAKER |
@@ -162,7 +159,7 @@ Topic을 구독하기 위해 미션으로 등록하지 않습니다.
 우선순위는 `LOW < NORMAL < HIGH < URGENT`입니다.
 즉 순찰 중 사람 추적은 순찰을 교체하지만, 추적 중 순찰은 거부됩니다.
 추적과 목적지 이동은 같은 등급이므로 새 요청으로 교체됩니다.
-수동 조작은 HIGH·NORMAL·LOW 이동을 교체하고, 낙상 확인은 BASE·SPEAKER를 함께 확보합니다.
+수동 조작은 NORMAL·LOW 이동을 교체합니다.
 
 ### 교체는 “취소 요청”이 아니라 “종료 확인”까지
 

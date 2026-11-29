@@ -35,7 +35,7 @@ test("status names follow the agreed terms", async () => {
     readFile(new URL("../app/components/robot-map-panel.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
     readFile(new URL("../app/components/voice-agent-panel.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/components/fall-homecam-settings.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/homecam-settings.tsx", import.meta.url), "utf8"),
   ]);
   // 위쪽은 말벗 연결만(목업 33번).
   assert.match(dashboard, /const connectionText = selectedDevice\?\.online \? "온라인" : "오프라인";/);
@@ -64,7 +64,7 @@ test("음성으로 홈캠 사용 is the last row of the homecam settings list, n
   const [dashboard, voice, settings, http] = await Promise.all([
     readFile(new URL("../app/components/homecam-dashboard.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/voice-agent-panel.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/components/fall-homecam-settings.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/homecam-settings.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/voice-agent-http.ts", import.meta.url), "utf8"),
   ]);
   // The list renders the voice row right after its own rows, before 저장된 영상.
@@ -78,6 +78,6 @@ test("음성으로 홈캠 사용 is the last row of the homecam settings list, n
   assert.ok(http.includes("소유자만 음성으로 홈캠 사용을 바꿀 수 있어요."));
   // 목업 52번: 말벗이 보내는 집 안 소리는 "영상 소리", 홈캠 탭 "마이크"(내 목소리)와 겹치지 않게.
   for (const text of [dashboard, voice]) assert.doesNotMatch(text, /말벗 마이크/);
-  assert.ok(voice.includes("카메라·영상 소리·연속 녹화·낙상 감지") && voice.includes("영상 소리를 꺼도 말벗은 계속 말을 알아들어요."));
-  assert.ok(dashboard.includes("<small>카메라 · 연속 녹화 · 낙상 감지 · 클라우드 AI · 영상 소리</small>"));
+  assert.ok(voice.includes("카메라·영상 소리·연속 녹화") && voice.includes("영상 소리를 꺼도 말벗은 계속 말을 알아들어요."));
+  assert.ok(dashboard.includes("<small>카메라 · 연속 녹화 · 영상 소리</small>"));
 });

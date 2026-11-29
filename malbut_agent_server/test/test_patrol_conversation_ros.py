@@ -339,16 +339,6 @@ def test_failed_playback_never_opens_the_microphone(robot):
     assert not any(active for _, active in r.controls)
 
 
-def test_fall_preemption_closes_only_our_listening_session(robot):
-    r = robot
-    r.finish(r.approach())
-    session = r.chat.session_id
-    r.agent._begin_situation()
-    r.pump(lambda: (session, False) in r.controls)
-    assert r.chat.phase == 'idle'
-    assert all(identity == session for identity, _ in r.controls)
-
-
 def test_spoken_opt_out_persists_and_can_be_reenabled_without_llm(robot):
     r = robot
     r.finish(r.approach())

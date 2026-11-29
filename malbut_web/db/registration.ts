@@ -9,7 +9,7 @@ export const REGISTRATION_CODE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE_LENGTH = 8;
 
-/** What re-registering does with the earlier fall incidents, their opinions and activity. */
+/** What re-registering does with the previous household's AI·service keys. */
 export type RegistrationHistory = "keep" | "delete";
 
 export type RegistrationResult =
@@ -126,19 +126,7 @@ export async function redeemRegistrationCode(input: {
     // The previous household's invite link stops working too.
     await client.query("UPDATE device_invites SET revoked_at=$2 WHERE device_id=$1 AND revoked_at IS NULL",
       [deviceId, nowIso]);
-    // Opinions, activity, scenes, people boxes, reminders and AI reviews go with their incident.
-    const deleted = input.history === "delete"
-      ? (await client.query("DELETE FROM fall_incidents WHERE device_id=$1", [deviceId])).rowCount ?? 0
-      : 0;
-    // Moving house: the previous owner's Cloud AI key stops being used. Deleting it the way the
-    // owner would (next version, no key) makes the robot remove its key file on the next sync.
-    const keyDeleted = input.history === "delete" && Boolean((await client.query(
-      `UPDATE fall_cloud_keys SET key_version=key_version+1, ciphertext=NULL, last4=NULL,
-         updated_by=$2, updated_at=CURRENT_TIMESTAMP
-       WHERE device_id=$1 AND ciphertext IS NOT NULL`,
-      [deviceId, input.userId],
-    )).rowCount);
-    // Same for the household's OpenAI (대화) and KMA (날씨) keys.
+    // Moving house: the previous household's OpenAI (대화) and KMA (날씨) keys stop being used.
     const serviceKeysDeleted = input.history === "delete"
       ? await deleteServiceKeysForNewHousehold(client, deviceId, input.userId)
       : [];
@@ -157,8 +145,6 @@ export async function redeemRegistrationCode(input: {
       [randomUUID(), deviceId, input.userId, JSON.stringify({
         removedMembers: others.length,
         history: input.history ?? null,
-        deletedIncidents: deleted,
-        deletedCloudKey: keyDeleted,
         deletedServiceKeys: serviceKeysDeleted,
       }), nowIso],
     );

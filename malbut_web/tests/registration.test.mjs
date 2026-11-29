@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
@@ -51,17 +50,6 @@ async function withRegistration(work) {
       homecam: load("db/homecam.ts"),
     }));
   } finally { await h.db.close(); }
-}
-
-async function seedIncident(h, deviceId, userId) {
-  const incidentId = randomUUID();
-  await h.db.query(
-    `INSERT INTO fall_incidents(device_id,incident_id,boot_id,evidence_revision,state,occurred_at)
-     VALUES($1,$2,'boot-1',1,'verifying',now())`, [deviceId, incidentId]);
-  await h.db.query(
-    "INSERT INTO fall_incident_opinions(device_id,incident_id,user_id,label) VALUES($1,$2,$3,'fall')",
-    [deviceId, incidentId, userId]);
-  return incidentId;
 }
 
 test("the team makes 7-day codes that are stored only as a digest, one unused code per 말벗", async () => {
@@ -119,16 +107,15 @@ test("a person without a 말벗 becomes its owner with a code, and the code work
   });
 });
 
-test("re-registering asks first, then removes everyone else and keeps the earlier incidents", async () => {
+test("re-registering asks first, then removes everyone else and keeps service keys with 남기기", async () => {
   await withRegistration(async ({ h, codeFor, register, members }) => {
-    const incident = await seedIncident(h, "robot-a", "u-owner");
     await h.db.exec(`INSERT INTO push_subscriptions(id,device_id,user_id,endpoint,p256dh,auth) VALUES
       ('p-owner','robot-a','u-owner','https://push.test/1','k','a'),
       ('p-family','robot-a','u-family','https://push.test/2','k','a');
       INSERT INTO talk_leases(device_id,lease_id,user_id,client_id,expires_at)
       VALUES ('robot-a','lease-1','u-owner','client-1',now() + interval '1 minute');`);
-    await h.db.exec(`INSERT INTO fall_cloud_keys(device_id,key_version,ciphertext,last4,updated_by)
-      VALUES ('robot-a',3,'v1.sealed','abcd','u-owner')`);
+    await h.db.exec(`INSERT INTO device_service_keys(device_id,service,key_version,ciphertext,last4,updated_by)
+      VALUES ('robot-a','openai',3,'v1.sealed','abcd','u-owner')`);
     await h.db.exec(`INSERT INTO robot_semantic_drafts
       (device_id,kind,map_id,map_revision,payload_json,status,saved_by,saved_at)
       VALUES ('robot-a','rooms','map-1','rev-1','[]','pending','u-owner',now())`);
@@ -145,49 +132,40 @@ test("re-registering asks first, then removes everyone else and keeps the earlie
     assert.equal((await register("u-new", { code, history: "keep" })).status, 200);
     assert.deepEqual(await members("robot-a"), [{ user_id: "u-new", role: "owner" }]);
     const pushes = (await h.db.query("SELECT id, revoked_at FROM push_subscriptions ORDER BY id")).rows;
-    assert.ok(pushes.every((row) => row.revoked_at), "earlier members stop getting fall alerts");
+    assert.ok(pushes.every((row) => row.revoked_at), "earlier members stop getting push alerts");
     assert.equal((await h.db.query("SELECT count(*)::int AS n FROM talk_leases")).rows[0].n, 0);
     assert.equal((await h.db.query("SELECT count(*)::int AS n FROM robot_semantic_drafts")).rows[0].n, 0,
       "the previous owner's unsent room edits are not sent");
-    const kept = (await h.db.query(
-      "SELECT count(*)::int AS n FROM fall_incident_opinions WHERE incident_id=$1", [incident])).rows[0].n;
-    assert.equal(kept, 1, "남기기 keeps incidents and opinions");
     const audit = (await h.db.query(
       "SELECT metadata_json FROM access_audit_log WHERE action='device.registered'")).rows[0];
     assert.deepEqual(JSON.parse(audit.metadata_json),
-      { removedMembers: 2, history: "keep", deletedIncidents: 0, deletedCloudKey: false, deletedServiceKeys: [] });
-    assert.deepEqual((await h.db.query("SELECT key_version, last4 FROM fall_cloud_keys")).rows,
-      [{ key_version: 3, last4: "abcd" }], "남기기 keeps the Cloud AI key");
+      { removedMembers: 2, history: "keep", deletedServiceKeys: [] });
+    assert.deepEqual((await h.db.query("SELECT key_version, last4 FROM device_service_keys WHERE service='openai'")).rows,
+      [{ key_version: 3, last4: "abcd" }], "남기기 keeps service keys");
   });
 });
 
-test("지우기 removes only that 말벗's incidents; a guardian re-registering keeps their own alerts", async () => {
+test("지우기 removes only that 말벗's service keys; a guardian re-registering keeps their own alerts", async () => {
   await withRegistration(async ({ h, codeFor, register, members }) => {
-    const mine = await seedIncident(h, "robot-a", "u-owner");
     await h.db.exec("INSERT INTO device_memberships(device_id,user_id,role) VALUES ('robot-b','u-other','owner')");
-    const other = await seedIncident(h, "robot-b", "u-other");
     await h.db.exec(`INSERT INTO push_subscriptions(id,device_id,user_id,endpoint,p256dh,auth) VALUES
       ('p-owner','robot-a','u-owner','https://push.test/1','k','a'),
       ('p-family','robot-a','u-family','https://push.test/2','k','a');`);
 
-    await h.db.exec(`INSERT INTO fall_cloud_keys(device_id,key_version,ciphertext,last4,updated_by) VALUES
-      ('robot-a',3,'v1.sealed','abcd','u-owner'),('robot-b',1,'v1.other','wxyz','u-other')`);
+    await h.db.exec(`INSERT INTO device_service_keys(device_id,service,key_version,ciphertext,last4,updated_by) VALUES
+      ('robot-a','openai',3,'v1.sealed','abcd','u-owner'),('robot-b','openai',1,'v1.other','wxyz','u-other')`);
     const code = await codeFor("robot-a");
     assert.equal((await register("u-family", { code })).status, 409);
     assert.equal((await register("u-family", { code, history: "delete" })).status, 200);
     assert.deepEqual(await members("robot-a"), [{ user_id: "u-family", role: "owner" }]);
-    const incidents = (await h.db.query("SELECT incident_id FROM fall_incidents ORDER BY device_id")).rows;
-    assert.deepEqual(incidents.map((row) => row.incident_id), [other]);
-    assert.equal((await h.db.query(
-      "SELECT count(*)::int AS n FROM fall_incident_opinions WHERE incident_id=$1", [mine])).rows[0].n, 0);
     const pushes = Object.fromEntries((await h.db.query("SELECT id, revoked_at FROM push_subscriptions")).rows
       .map((row) => [row.id, row.revoked_at]));
     assert.ok(pushes["p-owner"]);
     assert.equal(pushes["p-family"], null);
     assert.deepEqual(await members("robot-b"), [{ user_id: "u-other", role: "owner" }]);
-    // The previous owner's Cloud AI key is deleted as a new version, so the robot removes its copy.
+    // The previous owner's service key is deleted as a new version, so the robot removes its copy.
     const keys = Object.fromEntries((await h.db.query(
-      "SELECT device_id, key_version, ciphertext, last4, updated_by FROM fall_cloud_keys")).rows
+      "SELECT device_id, key_version, ciphertext, last4, updated_by FROM device_service_keys WHERE service='openai'")).rows
       .map((row) => [row.device_id, row]));
     assert.deepEqual(keys["robot-a"], { device_id: "robot-a", key_version: 4, ciphertext: null, last4: null, updated_by: "u-family" });
     assert.equal(keys["robot-b"].ciphertext, "v1.other");
@@ -249,7 +227,7 @@ test("the app starts at 말벗 등록 until the person has a 말벗, after choos
   assert.ok(home.indexOf("chosenName") < home.indexOf("userHasHomecam(user.userId)"), "name comes first");
   assert.match(page, /if \(!user\.chosenName\) redirect\(`\/auth\/name\?/);
   for (const label of ["아직 연결된 말벗이 없어요", "등록 코드는 말벗 팀에게 받을 수 있어요.", "다시 등록할까요?",
-    "지난 사건 기록과 의견은 어떻게 할까요?", "지우기", "남기기", "다시 등록하기", "우리 집 말벗의 소유자가 됐어요",
+    "이전 집의 AI·서비스 키는 어떻게 할까요?", "지우기", "남기기", "다시 등록하기", "우리 집 말벗의 소유자가 됐어요",
     "보호자로 초대받으셨나요? 소유자에게 받은 초대 링크를 다시 열어 주세요."]) assert.ok(screen.includes(label), label);
   assert.match(screen, /setCode\(formatRegistrationCodeInput\(event\.target\.value\)\)/);
   assert.match(dashboard, /소유자 넘기기 · 다시 등록/);

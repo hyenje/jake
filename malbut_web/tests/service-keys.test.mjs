@@ -87,7 +87,7 @@ test("owners save a key only after the service accepts it; the key is sealed and
     const views = await (await ask("u-owner", "GET")).json();
     assert.equal(views.openai.configured, true);
     assert.equal(views.kma.configured, false);
-    assert.equal(views.fall.configured, false);
+    assert.equal(views.fall, undefined);
   });
 });
 
@@ -133,17 +133,7 @@ test("a key the service turns down is not saved, with a reason the owner can act
     assert.equal((await put("kma", "abcdefgh1234")).body.result, "quota");
     services.reply = () => Response.json({ response: { header: { resultCode: "00" } } });
     assert.equal((await put("kma", "abcdefgh1234")).status, 200);
-
-    // The fall key goes through the same check, with Ollama and the robot's fall model.
-    services.reply = answer(401);
-    assert.equal((await put("fall", "ollama-key-5678")).body.result, "invalid");
-    await h.db.exec(`INSERT INTO fall_cloud_keys(device_id,key_version,updated_by,robot_model) VALUES ('robot-a',0,'robot','gemma4:27b')`);
-    services.reply = answer(200, { message: { content: "1" } });
-    const fall = await put("fall", "ollama-key-5678");
-    assert.equal(fall.status, 200);
-    assert.equal(fall.body.last4, "5678");
-    assert.deepEqual([services.calls.at(-1).url, services.calls.at(-1).body.model], ["https://ollama.com/api/chat", "gemma4:27b"]);
-    assert.equal(services.calls.at(-1).body.options.num_predict, 1);
+    assert.equal((await put("fall", "ollama-key-5678")).status, 404);
   });
 });
 
@@ -155,31 +145,6 @@ test("saving is limited to ten tries a minute, since each one asks the service",
     }
     assert.equal((await ask("u-owner", "PUT", "openai", { apiKey: OPENAI_KEY })).status, 429);
     assert.equal(services.calls.length, 10);
-  });
-});
-
-test("Ollama payment refusal identifies billing and does not save or retry the key", async () => {
-  await withKeys(async ({ h, services, ask }) => {
-    services.reply = () => Response.json({}, { status: 402 });
-    const response = await ask("u-owner", "PUT", "fall", { apiKey: "ollama-key-5678" });
-    assert.equal(response.status, 422);
-    const body = await response.json();
-    assert.equal(body.result, "payment");
-    assert.match(body.error, /Ollama.*결제.*요금제/);
-    assert.match(body.error, /저장하지 않았어요/);
-    assert.equal(services.calls.length, 1);
-    assert.equal((await h.db.query("SELECT count(*)::int AS n FROM fall_cloud_keys WHERE ciphertext IS NOT NULL")).rows[0].n, 0);
-  });
-});
-
-test("the device payment code reaches the owner view through the existing health contract", async () => {
-  await withKeys(async ({ h, robot, ask }) => {
-    const response = await robot({ known: { openai: 0, kma: 0 }, models: { openai: null },
-      health: { fall: { state: "quota", code: "cloud_payment_required" } } });
-    assert.equal(response.status, 200);
-    assert.deepEqual((await h.db.query("SELECT state,code FROM device_key_health WHERE service='fall'")).rows,
-      [{ state: "quota", code: "cloud_payment_required" }]);
-    assert.equal((await (await ask("u-owner", "GET")).json()).fall.problem, "payment");
   });
 });
 
@@ -199,9 +164,9 @@ test("the robot gets each key once, keeps its own while none is set, and learns 
 
     // The robot reports its OpenAI model and how each key is doing.
     await sync({ openai: 2, kma: 0 }, { models: { openai: "gpt-5.6-mini" },
-      health: { openai: { state: "missing", code: null }, fall: { state: "quota", code: "cloud_quota_exhausted" } } });
+      health: { openai: { state: "missing", code: null }, kma: { state: "quota", code: "kma_quota" } } });
     const health = (await h.db.query("SELECT service, state, code FROM device_key_health ORDER BY service")).rows;
-    assert.deepEqual(health, [{ service: "fall", state: "quota", code: "cloud_quota_exhausted" },
+    assert.deepEqual(health, [{ service: "kma", state: "quota", code: "kma_quota" },
       { service: "openai", state: "missing", code: null }]);
     await ask("u-owner", "PUT", "openai", { apiKey: OPENAI_KEY });
     assert.equal(services.calls.at(-1).body.model, "gpt-5.6-mini", "a new key is checked against the model it will serve");
@@ -211,6 +176,7 @@ test("the robot gets each key once, keeps its own while none is set, and learns 
     assert.equal((await robot({ ...base, known: { openai: -1, kma: 0 } })).status, 400);
     assert.equal((await robot({ ...base, models: { openai: "bad model" } })).status, 400);
     assert.equal((await robot({ ...base, health: { openai: { state: "broken", code: null } } })).status, 400);
+    assert.equal((await robot({ ...base, health: { fall: { state: "ok", code: null } } })).status, 400);
     assert.equal((await robot(base, { deviceId: "robot-b" })).status, 403);
     assert.equal((await robot(base, { token: "nope" })).status, 401);
   });
@@ -237,18 +203,40 @@ test("re-registering with 지우기 removes the previous household's keys; 남�
   });
 });
 
-test("설정 › AI·서비스 키 follows the mockup; 홈캠 설정 keeps only the consent", async () => {
+test("설정 › AI·서비스 키 covers openai and kma only", async () => {
   const [screen, dashboard, homecam] = await Promise.all([
     readFile(new URL("../app/components/service-keys-settings.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/homecam-dashboard.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/components/fall-homecam-settings.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/homecam-settings.tsx", import.meta.url), "utf8"),
   ]);
   for (const text of ["AI·서비스 키", "소유자 화면 · 보호자에게는 보이지 않아요", "대화 · OpenAI", "날씨 · 기상청",
-    "낙상 AI 확인 · Ollama", "팀 키 사용 중", "확인하고 저장", "확인하는 중…", "말벗에 반영됨", "말벗에 1분 안에 반영돼요",
-    "새로 받은 키는 쓸 수 있게 되기까지 시간이 걸릴 수 있어요", "AI 확인이 빠져 정확도가 떨어질 수 있어요", "팀 키로 돌아가지 않아요"]) {
+    "팀 키 사용 중", "확인하고 저장", "확인하는 중…", "말벗에 반영됨", "말벗에 1분 안에 반영돼요",
+    "새로 받은 키는 쓸 수 있게 되기까지 시간이 걸릴 수 있어요", "팀 키로 돌아가지 않아요"]) {
     assert.ok(screen.includes(text), text);
   }
+  assert.doesNotMatch(screen, /낙상 AI 확인|Ollama/);
   assert.match(dashboard, /\{isOwner && \(\s*<button type="button" onClick=\{\(\) => setSettingsView\("keys"\)\}>/);
-  assert.match(homecam, /클라우드 AI 확인 동의/);
-  assert.doesNotMatch(homecam, /fall-cloud-key/);
+  assert.doesNotMatch(homecam, /클라우드 AI 확인 동의|\/fall-cloud-key|\/fall-settings|낙상 감지/);
+});
+
+test("0030_remove_fall_detection drops fall tables, device_state fall columns, and fall key health", async () => {
+  const h = await fallDatabase();
+  try {
+    const tables = (await h.db.query(
+      "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'fall_%'",
+    )).rows;
+    assert.deepEqual(tables, []);
+    const cols = (await h.db.query(
+      "SELECT column_name FROM information_schema.columns WHERE table_name = 'device_state' AND column_name LIKE 'fall_%'",
+    )).rows;
+    assert.deepEqual(cols, []);
+    await assert.rejects(
+      h.db.query(
+        "INSERT INTO device_key_health (device_id, service, state, reported_at) VALUES ('robot-a', 'fall', 'ok', NOW())",
+      ),
+      /device_key_health_service_check/,
+    );
+  } finally {
+    await h.db.close();
+  }
 });

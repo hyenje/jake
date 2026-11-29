@@ -10,7 +10,7 @@ async function withMedia(work) {
   const pg = load("db/postgres.ts");
   try {
     await pg.withPostgresPoolForTest(h.pool, () => work({
-      h, homecam: load("db/homecam.ts"), review: load("db/fall-review.ts"),
+      h, homecam: load("db/homecam.ts"), recording: load("db/recording-end.ts"),
     }));
   } finally { await h.db.close(); }
 }
@@ -33,11 +33,11 @@ const near = (actual, expected, label) =>
   assert.ok(Math.abs(actual - expected) < 5_000, `${label}: ${new Date(actual).toISOString()} vs ${new Date(expected).toISOString()}`);
 
 test("a robot that lost power stopped recording at its last report, not when it came back", async () => {
-  await withMedia(async ({ h, homecam, review }) => {
+  await withMedia(async ({ h, homecam, recording }) => {
     const robot = await recordingRobot(h, homecam, 20 * 60_000);
     const now = Date.now();
     // Still open on the server, but the timeline already ends the span at the last report.
-    const timeline = await review.getFallTimeline("robot-a",
+    const timeline = await recording.getRecordingTimeline("robot-a",
       new Date(now - 3 * HOUR).toISOString(), new Date(now + 60_000).toISOString(), now);
     assert.equal(timeline.recordings.length, 1);
     near(Date.parse(timeline.recordings[0].endAt), robot.lastReport, "open span");
@@ -48,10 +48,10 @@ test("a robot that lost power stopped recording at its last report, not when it 
 });
 
 test("a robot still reporting keeps recording until now, so a session refresh leaves no gap", async () => {
-  await withMedia(async ({ h, homecam, review }) => {
+  await withMedia(async ({ h, homecam, recording }) => {
     const robot = await recordingRobot(h, homecam, 1_000);
     const now = Date.now();
-    const timeline = await review.getFallTimeline("robot-a",
+    const timeline = await recording.getRecordingTimeline("robot-a",
       new Date(now - 3 * HOUR).toISOString(), new Date(now + 60_000).toISOString(), now);
     assert.equal(timeline.recordings[0].endAt, new Date(now).toISOString());
     await homecam.prepareDeviceMediaSession(STORAGE);

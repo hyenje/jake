@@ -74,11 +74,11 @@ def test_new_reused_and_exited_pids_do_not_wait_for_metadata_refresh(tmp_path, m
     sampler.sample()
     clock[0] += 1
     process(proc, start=456, launch='tracking')
-    process(proc, pid=43, launch='fall')
+    process(proc, pid=43, launch='homecam')
     sampler.sample({'42-123': {'gpu_memory_mib': 12}})
     assert set(sampler.descriptors) == {'42-456', '43-123'}
     assert store.metadata['process_catalog']['42-456']['launch'] == 'tracking'
-    assert store.metadata['process_catalog']['43-123']['launch'] == 'fall'
+    assert store.metadata['process_catalog']['43-123']['launch'] == 'homecam'
     reused = json.loads((store.path / 'launches/tracking.jsonl').read_text())
     assert reused['cpu_percent'] is None and reused['gpu_memory_mib'] is None
     shutil.rmtree(proc / '43')

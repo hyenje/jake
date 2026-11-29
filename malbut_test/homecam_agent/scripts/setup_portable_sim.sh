@@ -259,7 +259,6 @@ colcon build \
   --symlink-install \
   --packages-up-to \
     malbut_gazebo \
-    homecam_detector \
     homecam_media_agent \
   --cmake-force-configure \
   --cmake-args \
@@ -293,7 +292,7 @@ if ! "$skip_tests"; then
   fi
   colcon test \
     --base-paths "${colcon_base_paths[@]}" \
-    --packages-select homecam_detector homecam_media_agent \
+    --packages-select homecam_media_agent \
     --return-code-on-test-failure
 fi
 

@@ -7,7 +7,7 @@ import {
 } from "../../../../../db/service-keys";
 import { noStore, unauthorized } from "../../../../api-response";
 import { getRequestDevice } from "../../../../device-auth";
-import { readBoundedJson } from "../../../../fall-contract";
+import { readBoundedJson } from "../../../../bounded-json";
 import { getRuntimeEnvironment } from "../../../../runtime-env";
 
 export const dynamic = "force-dynamic";

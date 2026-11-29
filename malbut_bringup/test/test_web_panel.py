@@ -391,7 +391,6 @@ def test_runtime_stop_rejection_preserves_processes():
     """Keep Bringup running when its active mission refuses cancellation."""
     bridge, _ = _bridge()
     bridge.runtime = Mock()
-    import time
     bridge.stopping_runtime = {
         'since': time.monotonic(), 'names': ('/patrol',),
         'futures': {'/patrol': _future(SimpleNamespace(return_code=1))},
@@ -428,15 +427,15 @@ def test_startup_progress_appears_in_existing_runtime_message(monkeypatch):
     bridge.speech_ready = True
     bridge.node.count_publishers.return_value = 1
     monkeypatch.setattr(bridge, '_robot_pose', lambda: None)
-    progress = {'completed': 4, 'total': 6, 'stage': '홈캠·낙상 초기화',
-                'state': 'WAITING', 'missing': ['init:malbut_fall_pose']}
+    progress = {'completed': 4, 'total': 6, 'stage': '홈캠 초기화',
+                'state': 'WAITING', 'missing': ['init:homecam_media_agent']}
     bridge._startup_progress(SimpleNamespace(data=json.dumps(progress)))
     bridge._bringup_status(SimpleNamespace(data=json.dumps({
         'state': 'WAITING', 'missing': progress['missing']})))
     bridge._refresh()
     status = bridge.data.snapshot()['runtime']
-    assert '연결 4/6 · 홈캠·낙상 초기화' in status['message']
-    assert not status['ready'] and status['waiting'] == ['init:malbut_fall_pose']
+    assert '연결 4/6 · 홈캠 초기화' in status['message']
+    assert not status['ready'] and status['waiting'] == ['init:homecam_media_agent']
     progress.update(completed=6, state='READY', missing=[])
     bridge._startup_progress(SimpleNamespace(data=json.dumps(progress)))
     bridge._bringup_status(SimpleNamespace(data=json.dumps({'state': 'READY', 'missing': []})))
@@ -592,7 +591,7 @@ def test_legacy_mapping_start_does_not_turn_on_slam():
 def test_connection_waiting_is_display_only_and_does_not_block_feature_requests():
     """A missing unrelated module does not replace capability admission."""
     bridge, _ = _bridge(manager_ready=True)
-    bridge.startup_status = {'state': 'WAITING', 'missing': ['init:malbut_fall_pose']}
+    bridge.startup_status = {'state': 'WAITING', 'missing': ['init:homecam_media_agent']}
     request_id = bridge.submit(_command('follow_person', {
         'target_mode': 0, 'target_person_id': '', 'desired_distance_m': 1.0}))
     bridge._drain()
@@ -1047,66 +1046,3 @@ def test_zone_api_is_authenticated_and_never_dispatches_a_command(http_server, z
     status, _ = _request(server, 'POST', '/api/zones', {'map': 'home.yaml'}, **headers)
     assert status == 400
     submit.assert_not_called()
-
-
-# Fall status is informational; the Manager alone arbitrates mission priority.
-FALL_CHECK = {'active': True, 'phase': 'wait', 'waiting_for': 'manual_drive', 'alerted': False,
-              'target': None}
-
-
-@pytest.mark.parametrize('capability,arguments', [
-    ('navigate_to_pose', {'x': 1, 'y': 2, 'yaw': 0}), ('patrol', {'thoroughness': 1}),
-    ('follow_person', {'target_mode': 0, 'target_person_id': '', 'desired_distance_m': 0.6}),
-    ('relocalize', {'method': 2}), ('autoslam', {'map_name': 'home2'}),
-])
-def test_moves_reach_the_manager_while_a_fall_check_runs(capability, arguments):
-    bridge, _ = _bridge(manager_ready=True)
-    bridge.data.map_snapshot = Mock(return_value={'active': True, 'frame_id': 'map'})
-    bridge._robot_pose = Mock(return_value={'x': 0, 'y': 0, 'yaw': 0})
-    bridge.data.fall_check = (FALL_CHECK, time.monotonic())
-    request_id = bridge.submit(_command(capability, arguments))
-    bridge._drain()
-    request = bridge.data.requests[request_id]
-    assert request['state'] != 'ERROR'
-    bridge.clients['manager'].send_goal_async.assert_called_once()
-
-
-def test_a_fall_mission_does_not_add_a_second_admission_gate():
-    bridge, _ = _bridge(manager_ready=True)
-    bridge.data.system = {'active_foreground_missions': [{'capability_id': 'fall_approach'}]}
-    request_id = bridge.submit(_command('patrol', {'thoroughness': 1}))
-    bridge._drain()
-    assert bridge.data.requests[request_id]['state'] != 'ERROR'
-    bridge.clients['manager'].send_goal_async.assert_called_once()
-
-
-def test_recovery_and_the_developer_screen_stay_open_during_a_fall_check():
-    bridge, _ = _bridge(manager_ready=True)
-    bridge.data.fall_check = (FALL_CHECK, time.monotonic())
-    for payload in ({'command': 'start', 'capability': 'recovery', 'arguments': {}},
-                    {'command': 'debug_start', 'capability': 'patrol',
-                     'arguments': {'thoroughness': 1}}):
-        request_id = bridge.submit(payload)
-        bridge._drain()
-        assert bridge.data.requests[request_id]['state'] != 'ERROR'
-    assert bridge.clients['manager'].send_goal_async.call_count == 2
-
-
-def test_a_silent_fall_rules_status_unlocks_moves_after_three_seconds():
-    data = PanelData()
-    data.fall_check = (FALL_CHECK, 100.0)
-    assert data.fall_check_status(now=103.0) == FALL_CHECK
-    assert data.fall_check_status(now=103.1) is None
-    data.fall_check = (FALL_CHECK, time.monotonic())
-    assert data.snapshot()['fall_check'] == FALL_CHECK
-    data.fall_check = (dict(FALL_CHECK, active=False), time.monotonic())
-    assert data.snapshot()['fall_check']['active'] is False
-
-
-def test_closed_incidents_reach_the_fall_runtime():
-    bridge, _ = _bridge()
-    bridge.string = SimpleNamespace
-    bridge.closed_falls_publisher = Mock()
-    bridge.publish_closed_falls(['a', 'b'])
-    message = bridge.closed_falls_publisher.publish.call_args.args[0]
-    assert json.loads(message.data) == {'incident_ids': ['a', 'b']}

@@ -1,7 +1,6 @@
 import {
   bigint,
   boolean,
-  foreignKey,
   index,
   integer,
   numeric,
@@ -46,48 +45,6 @@ export const deviceVoiceRequests = pgTable("device_voice_requests", {
   completedAt: timestampText("completed_at"),
 }, (table) => [primaryKey({ columns: [table.deviceId, table.requestId] }),
   index("device_voice_requests_recent_idx").on(table.deviceId, table.createdAt)]);
-
-export const fallIncidents = pgTable("fall_incidents", {
-  deviceId: text("device_id").notNull().references(() => devices.id, { onDelete: "cascade" }),
-  incidentId: text("incident_id").notNull(),
-  bootId: text("boot_id").notNull(),
-  latestSequence: bigint("latest_sequence", { mode: "number" }).notNull().default(0),
-  evidenceRevision: integer("evidence_revision").notNull(),
-  state: text("state").notNull(),
-  fallSeen: boolean("fall_seen").notNull().default(false),
-  assessment: text("assessment"),
-  answer: text("answer"),
-  notificationRank: integer("notification_rank").notNull().default(0),
-  occurredAt: timestampText("occurred_at").notNull(),
-  updatedAt: timestampText("updated_at").notNull().defaultNow(),
-}, (t) => [primaryKey({ columns: [t.deviceId, t.incidentId] }),
-  index("fall_incidents_recent_idx").on(t.deviceId, t.updatedAt)]);
-
-export const fallIncidentEvents = pgTable("fall_incident_events", {
-  deviceId: text("device_id").notNull(), eventId: text("event_id").notNull(),
-  incidentId: text("incident_id").notNull(),
-  sequence: bigint("sequence", { mode: "number" }).notNull(),
-  payloadJson: text("payload_json").notNull(),
-  receivedAt: timestampText("received_at").notNull().defaultNow(),
-}, (t) => [primaryKey({ columns: [t.deviceId, t.eventId] }),
-  uniqueIndex("fall_incident_events_sequence_idx").on(t.deviceId, t.incidentId, t.sequence),
-  foreignKey({ columns: [t.deviceId, t.incidentId], foreignColumns: [fallIncidents.deviceId, fallIncidents.incidentId] }).onDelete("cascade")]);
-
-export const fallPushOutbox = pgTable("fall_push_outbox", {
-  deviceId: text("device_id").notNull(), notificationId: text("notification_id").notNull(),
-  incidentId: text("incident_id").notNull(), level: text("level").notNull(), reason: text("reason").notNull(),
-  occurredAt: timestampText("occurred_at").notNull(), status: text("status").notNull().default("pending"),
-  attemptCount: integer("attempt_count").notNull().default(0),
-  nextAttemptAt: timestampText("next_attempt_at").notNull().defaultNow(),
-  leaseId: text("lease_id"), leaseUntil: timestampText("lease_until"),
-  subscriptionResults: jsonb("subscription_results").notNull().default({}),
-  lastError: text("last_error"), acceptedAt: timestampText("accepted_at"),
-  createdAt: timestampText("created_at").notNull().defaultNow(),
-  checkRound: integer("check_round").notNull().default(1),
-}, (t) => [primaryKey({ columns: [t.deviceId, t.notificationId] }),
-  uniqueIndex("fall_push_outbox_incident_reason_round_key").on(t.deviceId, t.incidentId, t.reason, t.checkRound),
-  index("fall_push_due_idx").on(t.status, t.nextAttemptAt),
-  foreignKey({ columns: [t.deviceId, t.notificationId], foreignColumns: [fallIncidentEvents.deviceId, fallIncidentEvents.eventId] }).onDelete("cascade")]);
 
 export const users = pgTable("users", {
   voiceProfile: jsonb("voice_profile"),
@@ -223,12 +180,8 @@ export const deviceState = pgTable("device_state", {
   monitoringPreferred: integer("monitoring_preferred").notNull().default(0),
   cameraEnabled: integer("camera_enabled").notNull().default(1),
   microphoneEnabled: integer("microphone_enabled").notNull().default(1),
-  fallEnabled: boolean("fall_enabled").notNull().default(false),
-  fallCloudConsent: boolean("fall_cloud_consent").notNull().default(false),
-  fallSettingsRevision: numeric("fall_settings_revision", { precision: 20, scale: 0 }).notNull().default("1"),
   mediaSettingsRevision: numeric("media_settings_revision", { precision: 20, scale: 0 }).notNull().default("1"),
   mediaSettingsSavedAt: timestampText("media_settings_saved_at").notNull().defaultNow(),
-  fallSettingsSavedAt: timestampText("fall_settings_saved_at").notNull().defaultNow(),
   sourceProfile: text("source_profile").notNull().default("unknown"),
   imageTopic: text("image_topic"),
   activeStreamMode: text("active_stream_mode").notNull().default("idle"),
@@ -249,25 +202,6 @@ export const deviceState = pgTable("device_state", {
   lastSeenAt: timestampText("last_seen_at"),
   updatedAt: timestampText("updated_at").notNull().defaultNow(),
 });
-
-export const fallSettingsVersions = pgTable("fall_settings_versions", {
-  deviceId: text("device_id").notNull().references(() => devices.id, { onDelete: "cascade" }),
-  revision: numeric("revision", { precision: 20, scale: 0 }).notNull(),
-  enabled: boolean("enabled").notNull(), cameraEnabled: boolean("camera_enabled").notNull(),
-  cloudConsent: boolean("cloud_consent").notNull(), savedAt: timestampText("saved_at").notNull(),
-}, (t) => [primaryKey({ columns: [t.deviceId, t.revision] })]);
-
-export const fallSettingsReports = pgTable("fall_settings_reports", {
-  deviceId: text("device_id").notNull().references(() => devices.id, { onDelete: "cascade" }),
-  bridgeRuntimeId: text("bridge_runtime_id").notNull(), managerRuntimeId: text("manager_runtime_id").notNull(),
-  sequence: numeric("sequence", { precision: 20, scale: 0 }).notNull(),
-  requestedRevision: numeric("requested_revision", { precision: 20, scale: 0 }).notNull(),
-  payloadJson: text("payload_json").notNull(),
-  firstReportAgeS: doublePrecision("first_report_age_s").notNull(),
-  receivedAt: timestampText("received_at").notNull().default(sql`clock_timestamp()`),
-}, (t) => [primaryKey({ columns: [t.deviceId, t.bridgeRuntimeId, t.managerRuntimeId, t.sequence] }),
-  foreignKey({ columns: [t.deviceId, t.requestedRevision], foreignColumns: [fallSettingsVersions.deviceId, fallSettingsVersions.revision] }),
-  index("fall_settings_reports_recent_idx").on(t.deviceId, t.receivedAt)]);
 
 export const homecamEvents = pgTable(
   "homecam_events",

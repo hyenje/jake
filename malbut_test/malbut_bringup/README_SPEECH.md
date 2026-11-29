@@ -37,7 +37,7 @@ bash ~/ros2_ws/src/malbut/setup.sh
 `setup.sh`는 최초 준비 또는 의존성 변경 시 실행하며 다음을 처리한다:
 
 1. 필요한 OS 개발 도구와 PortAudio, 기존 홈캠 설치 스크립트의 개발 의존성을 준비한다.
-   명시한 로봇 패키지와 `homecam_media_agent`, `homecam_detector` 경로로 `rosdep`을 실행한다.
+   명시한 로봇 패키지와 `homecam_media_agent` 경로로 `rosdep`을 실행한다.
 2. 외부 whisper.cpp 소스를 커밋 `da54572229bcf64ba367d96c7ef15770376c4280`에 고정한다.
    같은 커밋의 깨끗한 checkout은 재사용하고 기존 소스에 수정이 있으면 덮어쓰지 않고 중단한다.
 3. 다국어 `ggml-small.bin`을 내려받고 SHA-256

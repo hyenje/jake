@@ -28,8 +28,7 @@ _REMAPS = (
     '/malbut/speech/transcript', '/malbut/speech/response', '/malbut/speech/end_dialogue',
     '/malbut/speech/input_status', '/malbut/speech/playback_status',
     '/malbut/speech/classify_addressee', '/malbut/speech/control_session',
-    '/malbut/speech/control_playback', '/malbut/agent/confirm_situation',
-    '/malbut/falls/check/status', '/malbut/falls/check/voice',
+    '/malbut/speech/control_playback',
 )
 
 
@@ -158,7 +157,7 @@ class VoiceLabGraph:
                 args += ['-r', endpoint + ':=' + self.namespace + endpoint.removeprefix('/malbut')]
             # Humble rcl_action expands the base name without applying a plain
             # name remap. Remap its actual service/topic entities as well.
-            for action in ('/malbut/mission/execute', '/malbut/agent/confirm_situation'):
+            for action in ('/malbut/mission/execute',):
                 for suffix in ('send_goal', 'get_result', 'cancel_goal', 'feedback', 'status'):
                     endpoint = action + '/_action/' + suffix
                     target = self.namespace + endpoint.removeprefix('/malbut')

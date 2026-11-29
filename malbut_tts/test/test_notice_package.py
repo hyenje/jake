@@ -31,9 +31,7 @@ def test_built_package_contains_the_real_notice(tmp_path, relative):
     directory = tmp_path / 'malbut_tts/audio'
     catalog = json.loads((directory / 'catalog.json').read_text())
     assert catalog['function.get_weather.starting'] == '날씨를 확인할게요.'
-    assert catalog['situation.fall.confirmation'] == (
-        '실제로 넘어진 분이 있나요, 아니면 그냥 누워 있거나 쉬고 있는 건가요?')
-    assert catalog['situation.resolved'] == '알겠어요. 상황을 확인했어요. 말씀해 주셔서 고마워요.'
+    assert catalog['operation.succeeded'] == '요청하신 작업이 완료됐어요.'
     manifest = json.loads((directory / 'manifest.json').read_text())
     profile = manifest['conversation.unavailable']['generation']
     assert profile['backend'] == 'piper'

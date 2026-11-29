@@ -60,11 +60,9 @@ MAX_RESULT_BYTES = 60 * 1024
 MANUAL_POLL_S = 0.2
 MANUAL_FAST_WINDOW_S = 3.0
 MANUAL_HOLD_S = 1.0
-# The state upload's reply names at most this many closed fall incidents.
-MAX_CLOSED_FALLS = 16
 # One web channel (2026-10-12): the homecam's one-second heartbeat rides on the
-# state upload. The homecam keeps every decision (consent, settings, talk lease,
-# fall settings); this bridge only carries its request and the web's answer.
+# state upload. The homecam keeps every decision (settings, talk lease); this
+# bridge only carries its request and the web's answer.
 HOMECAM_REQUEST_TOPIC = '/malbut/homecam/heartbeat/request'
 HOMECAM_REPLY_TOPIC = '/malbut/homecam/heartbeat/reply'
 # The homecam asks every second; an older request means it stopped.
@@ -72,21 +70,6 @@ HOMECAM_REQUEST_MAX_AGE_S = 3.0
 MAX_HOMECAM_REQUEST_BYTES = 16 * 1024
 HOMECAM_FAILURES = ('server_timeout', 'server_transport_error', 'server_auth_failed',
                     'server_invalid_settings')
-
-
-def closed_fall_incidents(reply):
-    """
-    Return the incidents a member closed (처리 완료) that the robot still checks.
-
-    An older web answers without the list: nothing to forward. A malformed list is
-    ignored whole; the next upload brings it again.
-    """
-    value = reply.get('closedFallIncidents') if isinstance(reply, dict) else None
-    if (not isinstance(value, list) or len(value) > MAX_CLOSED_FALLS
-            or not all(isinstance(item, str) and COMMAND_ID_PATTERN.fullmatch(item)
-                       for item in value)):
-        return []
-    return list(dict.fromkeys(value))
 
 
 def validate_backend_url(value):
@@ -586,8 +569,7 @@ def state_payload(snapshot, map_info, maps, observed_at=None, navigation=None):
             snapshot.get('system'), snapshot.get('patrol'), _json_object(snapshot.get('tracking')),
             ready=bool(mode == 'navigation' and runtime.get('ready') and pose
                        and servers.get('manager')),
-            can_follow=bool(servers.get('follow_person')),
-            fall_stop=snapshot.get('patrol_fall'), fall_check=snapshot.get('fall_check')),
+            can_follow=bool(servers.get('follow_person'))),
         'mapRevision': int(map_info.get('version', 0)),
         'observedAt': observed_at or datetime.now(timezone.utc).isoformat(),
     }
@@ -931,10 +913,6 @@ class CloudSync:
             if self.voice is not None and not draining:
                 self.voice.receive(reply)
             self.last_state_at = now
-            if not draining:
-                closed = closed_fall_incidents(reply)
-                if closed:
-                    self.bridge.publish_closed_falls(closed)
         if self.stop_event.is_set() or draining:
             return
         if info.get('active') and info.get('available') and now - self.last_map_at >= 5.0:

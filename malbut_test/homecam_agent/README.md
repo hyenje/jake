@@ -1,13 +1,10 @@
 # homecam_agent
 
-ROS 2 Humble 기반 이동형 홈캠 PoC 에이전트다. Gazebo 또는 Aurora RGB
-이미지를 H.264/Opus로 변환해 AWS KVS WebRTC로 전송한다. 로봇에서는 같은
-`homecam_detector` 패키지의 낙상 Pose 노드(`malbut_fall_pose`)가 낙상 후보를 만든다.
-사람·개·고양이·일반 움직임 이벤트를 만들던 일반 감지 모드(`fall_only=false`)는
-2026-10-03 제거됐다. 이벤트 클립은 낙상 사건 기준으로 다시 만든다.
+ROS 2 Humble 기반 이동형 홈캠 미디어 에이전트다. Gazebo 또는 Aurora RGB
+이미지를 H.264/Opus로 변환해 AWS KVS WebRTC로 전송한다.
 
-이 저장소는 자율주행 소유권을 침범하지 않는다. `/odom`은 낙상 후보에 로봇 이동
-여부를 붙이기 위해 읽기만 하며 `/cmd_vel` publisher를 만들지 않는다.
+이 저장소는 자율주행 소유권을 침범하지 않는다. `/odom`은 읽기만 하며
+`/cmd_vel` publisher를 만들지 않는다.
 
 ## 현재 구현 상태
 
@@ -20,13 +17,11 @@ ROS 2 Humble 기반 이동형 홈캠 PoC 에이전트다. Gazebo 또는 Aurora R
 | 수신 Opus→ALSA PTT 재생 경로 | transport callback까지 연결 |
 | 백엔드 heartbeat와 desired state 적용 | 구현 |
 | `POST`/`DELETE /api/device/v1/session`, 단기 AWS credential 갱신 | 구현 |
-| 낙상 Pose 후보(`malbut_fall_pose`), `/odom` 이동 여부 표시 | 구현 |
-| 사람·개·고양이·움직임 이벤트(일반 감지 모드) | 제거됨. 낙상 사건 영상으로 대체 예정 |
 | AWS KVS P2P/Storage signaling, H.264/Opus `writeFrame` | SDK 활성 빌드에서 구현 |
 | KVS 수신 Opus→단일 PTT 재생 | 구현, 점유 권한은 백엔드·클라이언트가 중재 |
 
 `HOMECAM_ENABLE_KVS`의 기본값은 `OFF`다. OFF 빌드는 원격 전송을
-fail-closed로 막고 로컬 파이프라인·감지 개발만 허용한다. 실제 전송은 아래의
+fail-closed로 막고 로컬 파이프라인 개발만 허용한다. 실제 전송은 아래의
 고정 버전 SDK를 빌드한 뒤 옵션을 ON으로 명시해야 한다. SDK ON 경로는
 컴파일·링크·단위 테스트를 통과했지만, 실제 AWS 계정과 외부 모바일 네트워크를
 사용한 종단 간 성능 검증 및 Jetson/Aurora 2시간 검증은 아직 남아 있다.
@@ -35,45 +30,15 @@ fail-closed로 막고 로컬 파이프라인·감지 개발만 허용한다. 실
 
 - `homecam_media_agent`: C++17, ROS 구독, GStreamer 파이프라인, heartbeat,
   단기 KVS session lease/refresh 경계
-- `homecam_detector`: Python, OpenCV DNN YOLO, frame motion, odometry gate,
-  이벤트 중복 제거 및 HTTPS 전달
 
-YOLO 모델 파일은 저장소에 포함하지 않는다. 현재 시뮬레이션 기본 모델은
-Ultralytics YOLO26n COCO end-to-end ONNX이며, 기존 YOLOv5/v8 호환 ONNX도
-`model_path`로 교체할 수 있다. 사람 자세는 일반 모델이 사람을 감지한 경우에만
-YOLO26n-pose를 최대 5 FPS로 실행하는 2단계 구조다. 모델 준비 스크립트를 한 번
-실행하면 `~/.cache/malbut_perception/yolo26n.onnx`와
-`~/.cache/malbut_perception/yolo26n-pose.onnx`를 실행 스크립트가 자동으로 찾는다.
-
-```bash
-./malbut_yolo/scripts/prepare_yolo26_model.sh
-```
-
-YOLO26의 end-to-end `TopK` 연산은 Ubuntu 22.04 기본 OpenCV 4.5.4 DNN에서
-로드되지 않으므로 detector는 준비 스크립트가 설치한 ONNX Runtime을 사용한다.
-Gazebo 실행 스크립트는 해당 사용자 캐시 환경을 자동 연결하며, 별도 위치를
-쓰면 `HOMECAM_ONNX_RUNTIME_SITE_PACKAGES`로 지정한다. 아래 실제 로봇 서비스는
-공용 인식과 중복되지 않도록 별도 홈캠 검출기를 실행하지 않는다.
-
-Ultralytics 모델·코드의 상용 이용 조건은 배포 전에 별도로 검토해야 한다.
-모니터링 중 `detectorHealthy`는 단순 모델 로드 여부가 아니라 최근 10초 내
-성공한 inference가 있는지를 나타낸다. 연속 세 번 inference가 실패하면 즉시
-false가 되고, 다음 성공 시 복구된다.
-pose 모델은 일반 사람·반려동물 이벤트와 독립적으로 동작한다.
-`/homecam/pose_healthy`는 pose 모델 준비와 연속 실패 상태를,
-`/homecam/person_pose`는 정규화된 COCO 17개 사람 관절 관측 JSON을 제공한다.
-이 값은 자세 특징이지 낙상 판정이 아니다. 낙상 이벤트를 만들려면 시간 축
-분류기와 실제 카메라 데이터셋 기반 임계값 검증이 별도로 필요하다.
-카메라 또는 모니터링을 끄면 detector의 유효 monitoring 상태도 즉시 false가
-되며 대기 중 이벤트와 재시도를 폐기한다. 카메라 privacy 상태에서는 신규
-추론·이벤트 POST가 수행되지 않는다.
+카메라 또는 모니터링을 끄면 유효 monitoring 상태(`/homecam/monitoring_enabled`)와
+카메라 활성 상태(`/homecam/camera_enabled`)를 즉시 transient-local 토픽으로 반영한다.
 desired state heartbeat 기본 주기는 1초이며 응답 완료 후 250ms 주기로
 수집한다. 따라서 정상 네트워크에서 OFF 반영은 최악 약 1.25초이고, 여기에
 진행 중인 backend 요청 시간이 더해질 수 있다. 반영 즉시 세대가 바뀌어
 기존 세션의 송수신과 PTT는 fail-closed된다.
 backend URL을 설정한 장치는 재부팅 후 첫 desired state가 확인될 때까지
-effective monitoring을 false로 유지한다. detector 역시 media agent의
-transient-local privacy 상태를 처음 수신하기 전에는 이미지를 처리하지 않는다.
+effective monitoring을 false로 유지한다.
 
 ## malbut 저장소에서 바로 사용
 
@@ -89,8 +54,6 @@ checkout하거나 수정하지 않는다.
 SWM25-161 이후 구조를 처음 받았다면 저장소 루트 README의 의존성 설치 단계를
 먼저 수행한다. 시뮬레이션의 공용 인식 패키지가 사용하는 `yolo_ros`는
 `malbut_yolo/vendor/yolo_ros`에 포함되어 있어 별도로 받을 필요가 없다.
-홈캠의 ONNX 검출기와
-기존 모델 캐시 경로는 바뀌지 않는다.
 
 ```bash
 git pull
@@ -225,7 +188,7 @@ cd "$HOMECAM_WS/src/malbut"
 cd "$HOMECAM_WS"
 source /opt/ros/humble/setup.bash
 colcon build \
-  --packages-up-to homecam_detector homecam_media_agent \
+  --packages-up-to homecam_media_agent \
   --cmake-force-configure \
   --cmake-args \
     -DHOMECAM_ENABLE_KVS=ON \
@@ -234,18 +197,14 @@ colcon build \
 ```
 
 SDK 저작권·라이선스 고지는 `THIRD_PARTY_NOTICES.md`에 기록되어 있다.
+`homecam_aurora.launch.py`와 `homecam_sim.launch.py`는 영상 전송 노드(`homecam_media_agent`)만 실행한다.
 
-일반 감지 모드는 제거됐다. `homecam_aurora.launch.py`는 영상 전송 노드만 실행한다.
-
-> 알려진 문제: Gazebo 시뮬레이션은 아직 일반 감지 모드를 전제로 한다. 지금 실행하면
-> 감지기 시작이 실패하고 시뮬레이션 전체가 종료된다. 아래 Gazebo 이벤트 설명은 제거 전 기록이다.
-
-Gazebo 이벤트 검증에서는 아래 고정 스크립트를 사용한다. 이 스크립트는
+Gazebo 테스트용 사람 액터를 띄워야 할 때는 아래 고정 스크립트를 사용한다. 이 스크립트는
 `small_house`에서 로봇 카메라 앞의 열린 바닥만 왕복하며, 사람의 팔 너비까지
 포함한 0.8m 여유를 실제 벽·가구 형상에 대해 검사한다. 집 전체를 순회하는
-perception demo actor는 이벤트 검증에 사용하지 않는다. Gazebo actor는 물리
+perception demo actor는 사용하지 않는다. Gazebo actor는 물리
 충돌체가 아닌 kinematic 대상이므로 별도 `set_pose` 반복 명령으로 이동시키면
-가구를 통과할 수 있으며 검증으로 인정하지 않는다.
+가구를 통과할 수 있다.
 
 ```bash
 ./homecam_agent/scripts/spawn_event_test_person.sh
@@ -258,7 +217,7 @@ perception demo actor는 이벤트 검증에 사용하지 않는다. Gazebo acto
 하드웨어·카메라와 `homecam_robot.launch.py`가 함께 실행된다. 별도 영상 실행은 필요 없다.
 이 launch는 기존 KVS 영상·음성,
 PTT, heartbeat, desired state 처리를 재사용하며 카메라 드라이버나
-`homecam_detector`, 별도 YOLO/pose/OSNet 모델을 기동하지 않는다.
+별도 검출기를 기동하지 않는다.
 실제 로봇의 기본 입력은 `/depth_cam/rgb0/image_raw`,
 `/depth_cam/rgb0/camera_info`, `/odom`이며 launch 인자로 변경할 수 있다.
 
@@ -271,11 +230,8 @@ Bringup 종료 시 해당 영상 노드도 함께 종료되며 웹 연결은 유
 `HOMECAM_ENABLE_KVS=ON`, SDK, GStreamer, CURL이 필요하며 적용본 빌드가 이를 지정한다.
 Jetson의 `nvvidconv`, `nvv4l2h264enc`도 설치되어 있어야 한다.
 
-이 경로는 **미디어 연결만** 담당한다. 공용 YOLO 결과를 기존 홈캠 이벤트 API로
-변환하는 adapter는 아직 없으므로 사람·반려동물 이벤트를 새로 생성하지 않으며,
-별도 health publisher가 없는 상태에서 `detectorHealthy`는 false다. 이를 정상으로
-위장하지 않는다. `monitoringEnabled`에 따른 기존 Storage 전송 동작은 유지한다.
-단독 홈캠 검출기가 필요한 기존 구성은 아래 Aurora launch를 그대로 사용할 수 있다.
+이 경로는 **미디어 연결만** 담당한다.
+`monitoringEnabled`에 따른 기존 Storage 전송 동작은 유지한다.
 
 ## Aurora / Jetson 단독 홈캠 실행
 
@@ -321,7 +277,7 @@ token 안의 credential UUID는 장치 ID가 아니며 서로 바꿔 쓰면 sess
 검증 단계에서 거부된다.
 
 에이전트는 1초마다 heartbeat 본문(`sourceProfile`, `imageTopic`, `streamMode`,
-`mediaHealthy`, `p2pHealthy`, `storageHealthy`, `detectorHealthy`)을 만들고, 응답의
+`mediaHealthy`, `p2pHealthy`, `storageHealthy`)을 만들고, 응답의
 `desiredState.monitoringEnabled`, `cameraEnabled`, `microphoneEnabled`를 적용한다.
 
 2026-10-12부터 웹과의 1초 통로는 상주 프로그램 `robot_cloud_sync` 하나다. 에이전트는
@@ -329,7 +285,7 @@ token 안의 credential UUID는 장치 ID가 아니며 서로 바꿔 쓰면 sess
 내고, 상주 프로그램이 로봇 상태 업로드(`POST /api/device/v1/robot/state`)의 `homecam`에 실어
 웹의 답을 `/malbut/homecam/heartbeat/reply`(`{"sequence","requestedAt","observedAt","ok",
 "body"|"failureCode"}`)로 돌려준다. 답은 예전 `POST /api/device/v1/heartbeat` 응답과 같고,
-동의·설정·말하기 허가·낙상 설정은 지금처럼 에이전트가 판단한다. 10초 동안 답이 없으면
+미디어 설정과 말하기 허가는 지금처럼 에이전트가 판단한다. 10초 동안 답이 없으면
 예전 HTTPS 시간 초과와 같은 `server_timeout`으로 처리한다(마지막 설정 유지). 장치 토큰은
 KVS 세션 발급(`/session`)에만 쓴다.
 
@@ -337,41 +293,10 @@ heartbeat body는 백엔드가 허용하는 필드만 전송한다. 실제 peer/
 연결과 최근 `writeFrame` 성공이 없으면 카메라 토픽이 정상이어도
 `mediaHealthy=false`, `streamMode=idle`을 유지한다.
 
-- 카메라 OFF: 영상 encoder 중지
+- 카메라 OFF: 영상 encoder 중지, transient-local `/homecam/camera_enabled` 발행
 - 마이크 OFF: KVS 호환용 silent Opus source로 재시작
 - 모니터링/카메라 변경: 유효 상태(`monitoringEnabled && cameraEnabled`)를
   transient-local `/homecam/monitoring_enabled`에 전달
-
-감지 노드는 기본적으로 5프레임 중 3프레임 확인 후 이벤트를 열고,
-마지막 감지 10초 뒤 닫는다. 120초를 넘는 이벤트는 같은 `eventGroupId`의
-다음 `segmentIndex`로 분할한다. 시작과 종료는 각각
-`POST /api/device/v1/event-clips/started`,
-`POST /api/device/v1/event-clips/ended`에 전송한다.
-
-```json
-{
-  "eventGroupId": "0198a0e8-5800-7000-8000-000000000001",
-  "segmentIndex": 0,
-  "primaryType": "person",
-  "labels": ["person", "motion"],
-  "confidence": 0.91,
-  "detectedAt": "2026-07-26T12:34:56.789Z",
-  "startAt": "2026-07-26T12:34:51.789Z",
-  "sessionIds": ["22222222-2222-4222-8222-222222222222"],
-  "bootId": "11111111-1111-4111-8111-111111111111",
-  "clockSource": "wall",
-  "clockSteppedDuringEvent": false,
-  "notificationEligible": true,
-  "idempotencyKey": "64-character-sha256"
-}
-```
-
-종료 payload에는 `endAt`과 steady clock으로 계산한
-`monotonicDurationMs`가 추가된다. 전송은 camera callback과 분리된 bounded
-worker에서 시작 2회, 종료 3회까지 재시도한다.
-같은 idempotency key를 사용하므로 백엔드는 재시도를 중복 생성하지 않아야 한다.
-장치 token이 들어 있는 요청은 HTTP redirect를 절대 따라가지 않으며 3xx를
-전송 실패로 처리한다.
 
 운영 backend URL은 HTTPS만 허용한다. 개발용 plaintext HTTP는 hostname이
 정확히 `localhost`, `127.0.0.1`, `[::1]`인 경우에만 허용한다.
@@ -449,6 +374,27 @@ PTT 재생을 닫는다. 종료 시 재생 버퍼를 비운 뒤 같은 lease의 
 오디오 장치 초기화나 버퍼 할당이 지연되어도 실제 재생 버퍼 전달 직전에
 허가를 다시 검사하고, 만료됐다면 버퍼를 폐기하고 재생 경로를 닫는다.
 STT 재시작 시에도 첫 3초를 차단하여 이전 프로세스의 허가가 남은 구간을 보호한다.
+보호자 목소리 재생 방식은 `ptt_playout_mode`로 고르고 실행 중에도 바꿀 수 있다(2026-10-13).
+- `arrival`: 받는 대로 재생(`sync=false`), 2026-10-09 이전 방식. 2026-10-13~14 기본값이었다.
+- `scheduled`: 보낸 쪽 시각 + 0.12초에 맞춰 재생(`PlayoutSchedule`, 2026-10-09). 늦은 조각마다 시각표를
+  통째로 옮겨 0.1초가 넘는 빈칸이 생겼다("툭툭", 10-12~13 실기). 비교용으로만 남긴다.
+- `buffered`: 보낸 쪽 간격대로, `ptt_playout_delay_ms`(기본 300, 100~1000) 뒤에 재생(`BufferedPlayout`).
+  늦은 조각 하나는 버리고(20 ms), 5개 연속으로 늦거나 크게 건너뛸 때만 시각표를 다시 잡는다.
+- `adaptive`(기본, 2026-10-14): 음성 앱의 지터 버퍼처럼 지연을 망 흔들림에 맞춘다(`AdaptivePlayout`, 2026-10-13).
+  실기(10-13): 40초 동안 늦어서 버린 조각·다시 맞춤 0, 끊김 없이 들렸고 지연은 약 1초.
+  목표 지연은 최근 3초 도착 흔들림의 95번째 값 + 30 ms와 최근 10초의 가장 큰 흔들림 중 큰 값(0.06~0.6초).
+  조용한 조각(작은 Opus 조각)에서만 20 ms씩 늘리거나 한 조각을 건너뛰어 줄이고, 말이 멈춘 사이에는 한 번에 맞춘다.
+  늦은 조각 하나는 버리고, 두 번 연속 늦으면 필요한 만큼(최대 0.6초) 시각표를 옮긴다.
+- `ptt_plc`(기본 true): `adaptive`에서 오는 길에 잃은 조각(0.12초 이하)을 GAP 이벤트로 알려 opusdec이 채운다.
+  `scheduled`·`buffered`는 opusdec `plc=true`만 켠다. `arrival`은 켜지 않는다.
+- `ptt_fec`(기본 false): opusdec `use-inband-fec=true`. 보낸 쪽이 FEC를 실어 보낼 때만 효과가 있다.
+- 모드·`ptt_plc`·`ptt_fec`를 바꾸면 다음 조각에서 재생 경로를 다시 만든다.
+- 말하는 동안 5초마다 `PTT 5s: mode=… plc=… fec=… delay=… target=… frames=… dropped_late=… skipped=…
+  reanchored=… concealed=… max_late=… max_gap=…` 로그를 남긴다.
+  예: `ros2 param set --no-daemon --spin-time 5 /homecam_media_agent ptt_playout_mode adaptive`.
+- PC에서 귀로 비교: `ptt_playout_sim`(테스트 빌드에서만 만들어지고 설치되지 않음)이 소리를 Opus로 만들고
+  흔들림·손실을 흉내 내 같은 재생 경로로 들려준다.
+  `ptt_playout_sim --input <wav|tone> --mode adaptive --jitter none|wifi|phone|bad --loss 0.02 --plc on --fec off`.
 웹 DB의 `0022_talk_lease_readiness` 적용과 새 인터페이스·STT·미디어 노드의
 동시 갱신이 필요하다. 준비 상태가 없으면 웹 말하기는 시작되지 않는다.
 현재 C SDK media callback 자체는
@@ -489,5 +435,13 @@ HOMECAM_CAMERA_INFO_TOPIC=/depth_cam/rgb0/camera_info
 서비스는 `homecam_robot.launch.py`로 미디어만 실행한다. 공용 인식과 카메라
 드라이버는 기존 로봇 Bringup에서 관리한다. 서비스는 부팅 시
 자동 시작하고 장애 종료 시 재시작합니다. 첫 heartbeat의 desired state를 받기
-전에는 기존 fail-closed 계약에 따라 이벤트 감지와 Storage 업로드를 시작하지
+전에는 기존 fail-closed 계약에 따라 Storage 업로드를 시작하지
 않습니다.
+
+## 소비자가 없을 때 영상 대기
+
+기본값은 시청자 연결 또는 모니터링 저장 연결이 있을 때만 영상 인코더를 실행한다.
+연결이 끝나면 영상 파이프라인을 해제한다. 카메라 건강 상태 확인용 입력과 기존
+음성·시그널링은 유지한다. 시그널링은 인코더 시작을 기다리지 않으므로 첫 연결도
+가능하다. 원격 소비자 없이 로컬 인코더를 진단하려면 시작 시
+`encode_without_consumer:=true`를 명시한다. 카메라 OFF 설정은 이 옵션보다 우선한다.

@@ -14,7 +14,7 @@ test("family revocation blocks new grants and closes the cooperative live client
     ),
     readFile(
       new URL(
-        "../app/api/devices/[deviceId]/fall-hls/[playbackId]/[resource]/route.ts",
+        "../app/api/devices/[deviceId]/recording-hls/[playbackId]/[resource]/route.ts",
         import.meta.url,
       ),
       "utf8",

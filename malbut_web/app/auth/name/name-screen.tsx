@@ -8,7 +8,7 @@ export function NameScreen({ initialName, returnTo }: { initialName: string; ret
     <main className="ui-login ui-name-screen">
       <header className="ui-login-head">
         <h1>어떻게 불러 드릴까요?</h1>
-        <p>함께 보는 다른 보호자에게 이 이름으로 보여요. 사건에 남긴 의견이나 처리한 사람도 이 이름으로 표시돼요.</p>
+        <p>함께 보는 다른 보호자에게 이 이름으로 보여요.</p>
       </header>
       <DisplayNameForm
         initialName={initialName}

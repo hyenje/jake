@@ -32,7 +32,7 @@ test("settings, idempotency, push, and viewer grants stay hardened", async () =>
     database,
     /AND NOT \(COALESCE\(\?, 0\) = 1 AND COALESCE\(\?, camera_enabled\) = 0\)/,
   );
-  // The dashboard no longer lists general events (replaced by fall incidents).
+  // The dashboard no longer lists general events.
   assert.doesNotMatch(dashboard, /params\.set\("beforeId"/);
 
   assert.match(migration, /request_fingerprint TEXT NOT NULL/i);
@@ -109,10 +109,9 @@ test("bounded event clips keep privacy deletion and direct destination navigatio
   // Home sends the robot directly: the hero button opens 목적지 선택, each room button with that room picked (목업 40번).
   assert.match(dashboard, /onClick=\{\(\) => openMap\("navigate"\)\}>지도에서 보내기/);
   assert.match(dashboard, /onClick=\{\(\) => onOpenMap\("navigate", room\.id\)\} aria-label=\{`\$\{withRo\(room\.name\)\} 보내기`\}/);
-  // General event clips were replaced by fall incidents: no per-clip delete,
-  // the recording expires after 7 days (spec 6).
   assert.doesNotMatch(dashboard, /homecam-event-delete-button/);
-  assert.match(dashboard, /<FallIncidentsPanel/);
+  assert.doesNotMatch(dashboard, /<FallIncidentsPanel/);
+  assert.match(dashboard, /<HomecamSettings/);
   assert.match(clipRoute, /Idempotency-Key 헤더가 본문과 일치/);
   assert.match(migration, /clip_state IN \('detected', 'recording', 'ready', 'incomplete'/);
   assert.match(broker, /new ListFragmentsCommand/);

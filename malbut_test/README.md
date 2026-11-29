@@ -10,27 +10,6 @@
 pytest 파일을 복제하지 않는다. 복사본의 빌드 경계는 원본 Bringup의
 `test/test_deployment.py`에서 확인하며, 실기기 웹 패널과 수동 GPU 검사는 유지한다.
 
-### 낙상 감지 포팅 시 추가 준비
-
-낙상 기능을 설정한 경우 Bringup은 VLM·`malbut_fall_pose`·`malbut_fall_approach`를 각각 한 번 시작하고,
-Agent 항목이 Agent 안의 낙상 규칙(예전 `malbut_fall_coordinator`)을 켠다.
-`homecam_detector`도 빌드 목록에 포함한다. Pose는 영상 저장 ON/OFF가 아니라
-낙상 감지 설정·카메라 허용·VLM 실행 상태를 보고 동작한다.
-
-VLM 설정·Cloud 키 외에 YOLO26s pose ONNX 모델을 별도로 준비해야 한다.
-`build.sh`는 `~/.cache/malbut_fall_pose/runtime`에 GPU용 ONNX Runtime을 준비하고
-Bringup은 이 낙상 전용 Python을 기본 사용한다. 기존 CUDA·cuDNN·Torch는 재설치하지
-않고 OSNet/ReID 가상환경도 건드리지 않는다. 환경만 준비하려면
-`bash homecam_agent/scripts/prepare_fall_pose_runtime.sh --gpu`를 쓴다.
-모델을 내려받거나 카메라·Cloud를 실행하지 않는다.
-낙상 Pose는 이제 기본 `auto / ORT 스레드 2 / spinning OFF / OpenCV 스레드 1`로
-실행한다. `auto`가 CPU를 선택하면 경고를 남긴다. JetPack 6 / Python 3.10은
-고정 GPU wheel을 사용하며 다른 환경은 `--cuda-wheel`로 호환 wheel을 지정할 수 있다.
-실제 GPU 초기화 확인은 아래 문서의 CUDA 사전 점검을 사용한다.
-기본 모델 경로, 실행 인자와 테스트 순서는
-[낙상 감지 로봇 실행 준비](malbut_agent_server/docs/fall/fall_robot_preparation.md)를 따른다.
-PC에서 연결 테스트를 통과해도 Jetson 성능과 카메라 수신이 검증된 것은 아니다.
-
 ## 구조와 빌드 경계
 
 ```text
@@ -44,7 +23,6 @@ PC에서 연결 테스트를 통과해도 Jetson 성능과 카메라 수신이 �
 │       ├── malbut_stt/
 │       ├── malbut_tts/
 │       ├── malbut_system_manager/
-│       ├── malbut_fall_approach/
 │       ├── malbut_yolo/
 │       │   └── vendor/yolo_ros/                # 함께 포함된 upstream 소스
 │       ├── malbut_reid/
@@ -63,7 +41,7 @@ PC에서 연결 테스트를 통과해도 Jetson 성능과 카메라 수신이 �
 
 `COLCON_IGNORE`는 **삭제하지 않는다.** 기본 colcon 탐색에서 원본과 복사본의
 패키지 이름이 겹치지 않게 한다. `build.sh`는 홈캠 영상 노드와 필요한 KVS SDK,
-로봇·음성·낙상 확인 이동 패키지와 포함된 `yolo_ros`, `yolo_msgs`를 한 번에 빌드한다.
+로봇·음성 패키지와 포함된 `yolo_ros`, `yolo_msgs`를 한 번에 빌드한다.
 경로를 직접 지정하므로 제조사 패키지를 재빌드하거나
 제조사의 `install/setup.zsh`를 덮어쓰지 않는다. 패키지명은 그대로 유지한다.
 
@@ -74,8 +52,6 @@ STT·Agent·TTS 음성 기능과 실기기용 간단한 웹 테스트 패널은 
 실행 모드는 없으며, 저장 지도 선택 여부만 실행 중에 바뀐다
 ([실행 구성](malbut_bringup/README.md#실행-구조)).
 홈캠 영상 전송도 위 빌드에 포함한다. 서비스 웹 자체는 AWS에 별도 배포한다.
-Cloud VLM도 설정 파일이 준비되면 센서 준비 후 함께 시작한다. 설정 경로와
-감지·전송 전 대기 조건은 [Bringup 안내](malbut_bringup/README_OPERATIONS.md#cloud-vlm-자동-실행)를 따른다.
 클라우드 연결과 Bringup을 통한 영상 실행은 [README_CLOUD.md](README_CLOUD.md)를 따른다.
 제조사 하드웨어 launch가 차체·센서·로봇 description과 TF를 제공하므로 시뮬레이션용 description을
 별도로 실행하지 않는다. 순찰은 기존 `malbut_autonomy/malbut_patrol`의 복사본이다.
@@ -106,7 +82,7 @@ Bringup이 제조사 실행에 필요한 `need_compile=False`를 자체 설정�
 
 최초 준비와 의존성 변경 때는 `setup.sh`를 실행한다. 필요한 OS 개발 패키지와
 홈캠 의존성을 설치하고, 명시한 로봇 패키지 경로만 `rosdep`으로 준비한다.
-`homecam_media_agent`와 로컬 `homecam_detector`도 함께 탐색한다.
+`homecam_media_agent`도 함께 탐색한다.
 음성용 고정 버전 whisper.cpp 소스와 SHA-256을 검증한 다국어 small 모델도 준비한다.
 현재 JetPack과 맞는 CUDA toolkit 및 빌드 터미널의 `nvcc`는 미리 있어야 한다.
 필요한 ROS 패키지 의존성은 설치하며, JetPack·CUDA·PyTorch를 재설치하지 않는다.
@@ -119,8 +95,8 @@ bash ~/ros2_ws/src/malbut/setup.sh
 
 준비가 성공하면 빌드한다. 이후 코드만 갱신한 경우에는 아래 빌드부터 실행한다.
 `build.sh`는 긴 홈캠 빌드 전에 음성 소스·모델·CUDA 도구를 확인하고, 빠진 준비가 있으면
-`setup.sh` 실행을 안내한다. 음성 가상환경·CUDA 라이브러리·낙상 전용 GPU ORT 환경·ROS
-빌드는 여기서 처리한다. 낙상 환경은 이미 준비된 동일 버전을 재사용한다.
+`setup.sh` 실행을 안내한다. 음성 가상환경·CUDA 라이브러리·ROS
+빌드는 여기서 처리한다.
 
 ```zsh
 cd ~/ros2_ws
@@ -133,9 +109,9 @@ YOLO 소스도 적용본 안에 있으므로 별도로 다운로드하지 않는
 메모리 부족 시 빌드 명령 뒤에 `--parallel-workers 1`을 붙여 colcon 동시 빌드를 줄일 수 있다.
 STT 네이티브 빌드는 `nproc`으로 현재 프로세스에서 사용 가능한 CPU 수를 확인해 자동으로 병렬 빌드한다.
 CUDA 없는 CI나 센서 전용 빌드는
-`MALBUT_BUILD_SPEECH=0 MALBUT_BUILD_FALL_POSE=0 bash src/malbut/build.sh`로
-음성·낙상 환경 준비를 생략할 수 있다. 해당 기능 없이 실행하려면
-`speech:=false fall_monitor:=false`를 지정한다.
+`MALBUT_BUILD_SPEECH=0 bash src/malbut/build.sh`로
+음성 환경 준비를 생략할 수 있다. 해당 기능 없이 실행하려면
+`speech:=false`를 지정한다.
 `0`은 캐시된 whisper 브리지(`~/.cache/malbut_speech/whisper-cpp-build`)를 그대로 쓴다.
 `malbut_stt`가 요구하는 브리지 ABI가 바뀌면(예: 2→3) `build.sh`가 이 불일치를 찾아
 실패하므로, 그때는 `MALBUT_BUILD_SPEECH=1`로 한 번 빌드한다(`cmake`·`nvcc` 필요, 없으면

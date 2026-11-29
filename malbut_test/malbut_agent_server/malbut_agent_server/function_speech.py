@@ -19,5 +19,4 @@ FUNCTION_STARTS = {
     'get_homecam_status': '네, 홈캠 상태를 확인하겠습니다.',
     'get_homecam_events': '네, 홈캠에서 감지한 기록을 조회하겠습니다.',
     'get_homecam_recordings': '네, 홈캠 녹화 목록을 조회하겠습니다.',
-    'get_homecam_falls': '네, 홈캠의 낙상 감지 기록을 조회하겠습니다.',
 }

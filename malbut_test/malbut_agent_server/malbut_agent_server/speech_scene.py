@@ -13,7 +13,6 @@ import unicodedata
 
 
 MAX_FRAME_AGE_S = 2.0
-MAX_SETTINGS_AGE_S = 30.0
 MAX_JPEG_BYTES = 256 * 1024
 SCENE_INPUT_TIMEOUT_S = 1.0
 _TURN_IMAGE_PATTERN = re.compile(
@@ -122,37 +121,28 @@ class LatestScene:
         self.required = cloud_settings_required
         self._lock = RLock()
         self._frame = None
-        self._permission = None
+        self._camera_enabled = None
         self._epoch = 0
 
-    def observe_settings(self, message):
-        """Camera/cloud consent is independent of the fall-monitor enabled switch."""
-        now = self.clock()
-        checked = message.server_checked_at
-        valid = (message.check_state == 'confirmed'
-                 and math.isfinite(checked) and 0 <= now - checked <= MAX_SETTINGS_AGE_S
-                 and bool(message.camera_enabled) and bool(message.cloud_consent))
+    def observe_camera_enabled(self, enabled):
+        """Track the latched Homecam camera_enabled state; False immediately revokes capture."""
+        value = bool(enabled.data) if hasattr(enabled, 'data') else bool(enabled)
         with self._lock:
-            if self._permission is not None and valid:
-                previous_valid, previous_checked = self._permission
-                if checked < previous_checked or (checked == previous_checked and not previous_valid):
-                    return  # A replay must not undo an observed OFF/failed check.
-            previous = self._permitted(now)
-            self._permission = (valid, checked)
-            if not valid or previous != valid:
+            previous = self._permitted()
+            self._camera_enabled = value
+            if not value or previous != value:
                 self._epoch += 1
                 self._frame = None
 
-    def _permitted(self, now):
-        if self._permission is None:
+    def _permitted(self):
+        if self._camera_enabled is None:
             return self.enabled and not self.required
-        return (self.enabled and self._permission[0]
-                and 0 <= now - self._permission[1] <= MAX_SETTINGS_AGE_S)
+        return self.enabled and self._camera_enabled
 
     def permitted(self):
         """Check permission before subscribing to the camera for a turn."""
         with self._lock:
-            return self._permitted(self.clock())
+            return self._permitted()
 
     def clear_frame(self):
         """Release raw pixels without revoking an already frozen turn image."""
@@ -163,7 +153,7 @@ class LatestScene:
         """Never accumulate camera frames or accept stale/future source timestamps."""
         now = self.clock()
         with self._lock:
-            if (self._permitted(now) and math.isfinite(source_age)
+            if (self._permitted() and math.isfinite(source_age)
                     and 0 <= source_age <= MAX_FRAME_AGE_S):
                 self._frame = (image, now, source_stamp, self._epoch, source_age)
                 return True
@@ -175,14 +165,14 @@ class LatestScene:
         """Freeze this turn's image; retries may reuse it but never silently recapture."""
         with self._lock:
             frame = self._frame
-            if frame is None or not self._permitted(self.clock()):
+            if frame is None or not self._permitted():
                 return {'available': False, 'reason': 'camera_or_consent_unavailable'}, None
         raw, received, stamp, epoch, initial_age = frame
 
         def allowed():
             with self._lock:
                 age = self.clock() - received
-                return (self._permitted(self.clock()) and self._epoch == epoch
+                return (self._permitted() and self._epoch == epoch
                         and 0 <= age and initial_age + age <= MAX_FRAME_AGE_S)
 
         if not allowed():
@@ -204,8 +194,9 @@ class RosSpeechScene:
     """Add subscriptions to the existing communication node, not another ROS node."""
 
     def __init__(self, node, missions):
-        from malbut_interfaces.msg import FallSettingsSnapshot, SystemState
+        from malbut_interfaces.msg import SystemState
         from rclpy.qos import DurabilityPolicy, QoSProfile
+        from std_msgs.msg import Bool
         from tf2_ros import Buffer, TransformListener
 
         self.node, self.missions = node, missions
@@ -234,8 +225,8 @@ class RosSpeechScene:
             node.create_subscription(SystemState, '/malbut/state', self._state,
                                      QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)),
             node.create_subscription(
-                FallSettingsSnapshot, '/malbut/falls/settings/snapshot',
-                self._images.observe_settings,
+                Bool, '/homecam/camera_enabled',
+                self._images.observe_camera_enabled,
                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)),
         ]
 

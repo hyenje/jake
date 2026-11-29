@@ -11,9 +11,7 @@ import pytest
 
 ROOT = Path(__file__).parents[2] / 'malbut_test'
 PACKAGES = (
-    'homecam_agent/homecam_detector',
     'malbut_bringup', 'malbut_resource_monitor', 'malbut_interfaces', 'malbut_system_manager',
-    'malbut_fall_approach',
     'malbut_agent_server', 'malbut_stt', 'malbut_tts',
     'malbut_yolo', 'malbut_reid', 'malbut_tracking', 'malbut_patrol',
     'malbut_autoslam', 'malbut_relocalization',
@@ -25,8 +23,6 @@ def _cloud_build_fixture(robot, tmp_path, bin_dir):
     scripts.mkdir(parents=True)
     shutil.copyfile(ROOT / 'homecam_agent/scripts/build_robot_cloud.sh',
                     scripts / 'build_robot_cloud.sh')
-    (scripts / 'prepare_fall_pose_runtime.sh').write_text(
-        '#!/bin/bash\nset -eu\nprintf "%s\\n" "$@" >> "$FALL_CALLS"\n')
     (scripts / 'build_kvs_webrtc_sdk.sh').write_text(
         '#!/bin/bash\nset -eu\n'
         'printf "%s\\n" "$1" >> "$SDK_CALLS"\n')
@@ -45,7 +41,6 @@ def _cloud_build_fixture(robot, tmp_path, bin_dir):
         '    log.write(json.dumps(sys.argv[1:]) + "\\n")\n')
     colcon.chmod(0o755)
     return {'PKG_CONFIG_LIBDIR': str(pkgconfig), 'PKG_CONFIG_PATH': '',
-            'FALL_CALLS': str(tmp_path / 'fall-calls'),
             'SDK_CALLS': str(tmp_path / 'sdk-calls')}
 
 
@@ -71,7 +66,6 @@ def test_build_selects_only_robot_copy_and_separate_output(tmp_path, layout):
     env = {**os.environ, **cloud_env, 'ROS_DISTRO': 'humble',
            'MALBUT_BUILD_SPEECH': '0',
            'MALBUT_STT_BUILD_DIR': str(tmp_path / 'unused-whisper-build'),
-           'MALBUT_BUILD_FALL_POSE': '1',
            'PATH': str(bin_dir) + os.pathsep + os.environ['PATH'],
            'BUILD_ARGUMENTS': str(recorded)}
     result = subprocess.run(['bash', str(script), '--parallel-workers', '1'],
@@ -82,14 +76,12 @@ def test_build_selects_only_robot_copy_and_separate_output(tmp_path, layout):
     assert cloud_arguments[cloud_arguments.index('--packages-up-to') + 1] == \
         'homecam_media_agent'
     assert str(robot / 'malbut_interfaces') in cloud_arguments
-    assert str(robot / 'homecam_agent/homecam_detector') in cloud_arguments
     assert '-DHOMECAM_ENABLE_KVS=ON' in cloud_arguments
     assert '-DHOMECAM_ENABLE_GSTREAMER=ON' in cloud_arguments
     assert cloud_arguments[cloud_arguments.index('--install-base') + 1] == \
         'install/malbut_test'
     assert Path(env['SDK_CALLS']).read_text().strip() == str(
         workspace / '.deps/amazon-kinesis-video-streams-webrtc-sdk-c-v1.19.1')
-    assert Path(env['FALL_CALLS']).read_text().strip() == '--gpu'
     start = arguments.index('--base-paths') + 1
     end = arguments.index('--build-base')
     assert arguments[start:end] == list(map(str, expected))
@@ -178,57 +170,17 @@ def test_robot_patrol_and_idle_control_match_source():
     assert (ROOT.parent / runtime).read_bytes() == (ROOT / runtime).read_bytes()
 
 
-def test_robot_copy_includes_the_same_fall_upload_startup_and_worker():
-    for name in ('malbut_bringup/launch/fall.launch.py',
-                 'malbut_bringup/malbut_bringup/fall_setup.py',
-                 'malbut_agent_server/malbut_agent_server/fall_upload_worker.py'):
-        assert (ROOT.parent / name).read_bytes() == (ROOT / name).read_bytes()
-
-
-def test_robot_fall_rules_and_drive_match_source_without_manager_domain_code():
-    """Ship the Agent's fall rules and the drive, not a relay inside the manager."""
-    rules = 'malbut_agent_server/malbut_agent_server/fall_rules'
-    sources = sorted((ROOT.parent / rules).glob('*.py'))
-    assert [path.name for path in sources] == [
-        '__init__.py', 'fall_confirmation.py', 'fall_confirmation_link.py', 'fall_flow.py',
-        'fall_flow_link.py', 'fall_settings.py', 'fall_settings_link.py', 'node.py',
-        'person_tracker.py']
-    for source in sources:
-        assert source.read_bytes() == (ROOT / rules / source.name).read_bytes()
-    package = ROOT.parent / 'malbut_fall_approach'
-    for source in (package / 'malbut_fall_approach').glob('*.py'):
-        deployed = ROOT / 'malbut_fall_approach' / source.relative_to(package)
-        assert source.read_bytes() == deployed.read_bytes()
-    for name in ('package.xml', 'setup.py', 'setup.cfg', 'resource/malbut_fall_approach'):
-        deployed = ROOT / 'malbut_fall_approach' / name
-        assert (package / name).read_bytes() == deployed.read_bytes()
-    assert not (ROOT / 'malbut_fall_approach/test').exists()
-    # Ignored pytest caches can outlive a removed package in a developer tree.
-    # Assert that no deployable ROS package or Python source remains.
-    retired = ROOT / 'malbut_fall_coordinator'
-    assert not (retired / 'package.xml').exists()
-    assert not any(retired.rglob('*.py'))
+def test_robot_agent_launch_and_removed_fall_packages():
+    """Ship speech Agent wiring without retired fall packages."""
+    for retired in (ROOT / 'malbut_fall_approach', ROOT / 'malbut_fall_coordinator',
+                    ROOT / 'homecam_agent/homecam_detector'):
+        assert not (retired / 'package.xml').exists()
+        assert not any(retired.rglob('*.py'))
     for name in ('malbut_bringup/launch/agent.launch.py',
                  'malbut_agent_server/malbut_agent_server/ros_communication.py'):
         assert (ROOT.parent / name).read_bytes() == (ROOT / name).read_bytes()
     manager = ROOT / 'malbut_system_manager/malbut_system_manager'
     assert not list(manager.glob('fall_*.py'))
-    manifest = 'malbut_interfaces/capabilities/fall_confirmation.yaml'
-    assert (ROOT.parent / manifest).read_bytes() == (ROOT / manifest).read_bytes()
-
-
-def test_robot_detector_matches_source_and_has_new_topics():
-    """Never ship the old one-person detector beside a multi-person consumer."""
-    original = ROOT.parent / 'homecam_agent/homecam_detector'
-    deployed = ROOT / 'homecam_agent/homecam_detector'
-    for source in (original / 'homecam_detector').glob('*.py'):
-        assert source.read_bytes() == (deployed / source.relative_to(original)).read_bytes()
-    for name in ('package.xml', 'setup.py'):
-        assert (original / name).read_bytes() == (deployed / name).read_bytes()
-    producer = (deployed / 'homecam_detector/detector_node.py').read_text()
-    consumer = (ROOT / 'malbut_agent_server/malbut_agent_server/ros_fall_monitor.py').read_text()
-    for topic in ('/homecam/person_poses', '/homecam/fall_candidates'):
-        assert topic in producer and topic in consumer
 
 
 def test_robot_copy_keeps_runtime_without_simulation_evaluator():

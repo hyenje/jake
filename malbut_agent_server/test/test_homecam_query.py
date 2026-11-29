@@ -214,17 +214,12 @@ def test_only_confirmed_reads_reduce_effort_and_custom_results_still_answer(resp
 @pytest.mark.parametrize(('tool', 'utterance', 'data', 'expected'), [
     ('get_homecam_recordings', '최근 홈캠 녹화 기록도 있어?', {'recordings': [{'id': 'r1'}]}, '녹화 기록이 1건'),
     ('get_homecam_recordings', '녹화 기록이 남아 있나요?', {'recordings': []}, '녹화 기록은 없어요'),
-    ('get_homecam_falls', '홈캠에 넘어진 기록이 남아 있어?', {'incidents': []}, '낙상 관련 기록은 없어요'),
-    ('get_homecam_falls', '최근 낙상 기록도 있습니까?', {'incidents': [{'id': 'i', 'state': 'candidate'}]},
-     '낙상 관련 기록이 1건'),
-    ('get_homecam_falls', '어제 거실에 넘어진 기록이 있어?', {'incidents': []}, None),
-    ('get_homecam_falls', '사람이 다쳤거나 넘어진 거야?', {'incidents': []}, None),
     ('get_homecam_recordings', '홈캠에 넘어진 기록이 있어?', {'recordings': []}, None),
     ('get_homecam_recordings', '녹화 기록 있어? 어떤 장면인지도 알려줘.', {'recordings': []}, None),
     ('get_homecam_recordings', '“녹화 기록 있어?”라고 물었어.', {'recordings': []}, None),
     ('get_homecam_recordings', '홈캠 녹화 기록이 언제 시작했어?', {'recordings': []}, None),
     ('get_homecam_recordings', '최근 녹화 기록 있어?', {'recordings': [{}]}, None),
-    ('get_homecam_falls', '최근 낙상 기록 있어?', {}, None),
+    ('get_homecam_recordings', '최근 녹화 기록 있어?', {}, None),
 ])
 def test_render_only_existence_of_the_requested_record_type(tool, utterance, data, expected):
     reply = record_existence_reply(utterance, tool, data)
@@ -270,7 +265,6 @@ def test_record_existence_follows_authorized_read(voice, code, custom_style, exp
 
 @pytest.mark.parametrize(('tool', 'field', 'utterance', 'label'), [
     ('get_homecam_recordings', 'recordings', '홈캠 녹화 기록이 있어?', '녹화 기록'),
-    ('get_homecam_falls', 'incidents', '홈캠 낙상 기록이 있어?', '낙상 관련 기록'),
 ])
 @pytest.mark.parametrize(('items', 'expected'), [
     (['invalid'], None), ([{'id': 'first'}, None], None),
@@ -346,7 +340,7 @@ def test_fast_homecam_query_skips_start_notice_while_stalled_query_emits_it(monk
     from malbut_agent_server.orchestration import followups
 
     runtime = build_orchestrator(Settings(provider='mock', database_path=':memory:'))
-    tool = 'get_homecam_falls'
+    tool = 'get_homecam_recordings'
     runtime.provider = QueryProvider(
         selection=AgentDecision('tool_call', '조회', tool_name=tool, arguments={'limit': 2}),
     )
@@ -354,12 +348,12 @@ def test_fast_homecam_query_skips_start_notice_while_stalled_query_emits_it(monk
     try:
         configure_homecam_queries(
             runtime,
-            lambda _name, _args: {'success': True, 'code': 'OK', 'result': {'incidents': []}},
+            lambda _name, _args: {'success': True, 'code': 'OK', 'result': {'recordings': []}},
         )
         fast_notices = []
         with progress.request_scope(lambda text, _state: fast_notices.append(text)):
             res = runtime.handle(SpeechAgentRequest(
-                'fast-hc', 'user', 'room', 't1', '홈캠 낙상 기록이 있어?', RobotState(), (tool,),
+                'fast-hc', 'user', 'room', 't1', '홈캠 녹화 기록이 있어?', RobotState(), (tool,),
             ))
         assert res.decision.reason == 'homecam_record_existence'
         assert fast_notices == []
@@ -370,7 +364,7 @@ def test_fast_homecam_query_skips_start_notice_while_stalled_query_emits_it(monk
 
         def slow_read(_name, _args):
             assert noticed.wait(2.0)
-            return {'success': True, 'code': 'OK', 'result': {'incidents': []}}
+            return {'success': True, 'code': 'OK', 'result': {'recordings': []}}
 
         configure_homecam_queries(runtime, slow_read)
         runtime.provider = QueryProvider(
@@ -378,7 +372,7 @@ def test_fast_homecam_query_skips_start_notice_while_stalled_query_emits_it(monk
         )
         with progress.request_scope(lambda text, _state: (slow_notices.append(text), noticed.set())):
             res2 = runtime.handle(SpeechAgentRequest(
-                'slow-hc', 'user', 'room', 't2', '홈캠 낙상 기록이 있어?', RobotState(), (tool,),
+                'slow-hc', 'user', 'room', 't2', '홈캠 녹화 기록이 있어?', RobotState(), (tool,),
             ))
         assert res2.decision.reason == 'homecam_record_existence'
         assert slow_notices == [FUNCTION_STARTS[tool]]

@@ -7,6 +7,30 @@ export async function hasMediaSettingsSchema() {
   )).rowCount;
 }
 
+export async function readMediaSettingsSnapshot(deviceId: string, includeMediaRevision = false) {
+  await getPostgresPool().query(
+    "INSERT INTO device_state(device_id) VALUES($1) ON CONFLICT DO NOTHING",
+    [deviceId],
+  );
+  const result = await getPostgresPool().query(
+    `SELECT camera_enabled=1 AS "cameraEnabled",
+       monitoring_enabled=1 AS "monitoringEnabled",
+       microphone_enabled=1 AS "microphoneEnabled"
+       ${includeMediaRevision ? ', media_settings_revision::text AS "mediaSettingsRevision"' : ""}
+     FROM device_state WHERE device_id=$1`,
+    [deviceId],
+  );
+  const row = result.rows[0];
+  return {
+    ...(includeMediaRevision ? { mediaSettingsRevision: row.mediaSettingsRevision as string } : {}),
+    desiredState: {
+      cameraEnabled: row.cameraEnabled as boolean,
+      monitoringEnabled: row.monitoringEnabled as boolean,
+      microphoneEnabled: row.microphoneEnabled as boolean,
+    },
+  };
+}
+
 export async function storeMediaSettingsReport(deviceId: string, input: MediaSettingsReport) {
   const report = parseMediaSettingsReport(input);
   if (!report) throw new Error("MEDIA_SETTINGS_REPORT_INVALID");

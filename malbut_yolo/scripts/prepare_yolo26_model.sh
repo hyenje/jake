@@ -1,33 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Export the official YOLO26n detection and human-pose weights to portable
-# FP32 ONNX models. General detection provides person/pet events;
-# pose runs without that detector's person gate and is not a fall classifier.
+# Export the official YOLO26n detection weights to a portable FP32 ONNX model.
 
 cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/malbut_perception"
 export_env="$cache_root/yolo26-export-env"
 runtime_root="$cache_root/yolo26-runtime"
 runtime_site="$runtime_root/site-packages"
 model_path="$cache_root/yolo26n.onnx"
-pose_model_path="$cache_root/yolo26n-pose.onnx"
-script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-repository_root="$(cd -- "$script_dir/../.." && pwd -P)"
 weights_url="https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt"
 weights_sha256="9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef"
-pose_weights_url="https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-pose.pt"
-pose_weights_sha256="eb3bb8268828aeaf515cec23a4bfafd793944a86fe9af94ba7823609c14522a9"
 
 mkdir -p "$cache_root"
 temporary_root="$(mktemp -d /tmp/malbut-yolo26.XXXXXX)"
 trap 'rm -rf "$temporary_root"' EXIT
 
 weights="$temporary_root/yolo26n.pt"
-pose_weights="$temporary_root/yolo26n-pose.pt"
 curl --fail --location --retry 3 --output "$weights" "$weights_url"
-curl --fail --location --retry 3 --output "$pose_weights" "$pose_weights_url"
 echo "$weights_sha256  $weights" | sha256sum --check
-echo "$pose_weights_sha256  $pose_weights" | sha256sum --check
 
 if [[ ! -x "$export_env/bin/python" || ! -x "$export_env/bin/pip" ]]; then
   # `python -m venv` can leave an executable Python symlink behind when the
@@ -79,30 +69,28 @@ then
   mv -- "$runtime_stage" "$runtime_site"
 fi
 
-"$export_env/bin/python" - "$weights" "$pose_weights" <<'PY'
+"$export_env/bin/python" - "$weights" <<'PY'
 from pathlib import Path
 import sys
 
 from ultralytics import YOLO
 
 
-for weights_arg in sys.argv[1:]:
-    weights = Path(weights_arg)
-    exported = YOLO(str(weights)).export(
-        format='onnx',
-        imgsz=640,
-        opset=12,
-        simplify=True,
-        dynamic=False,
-        end2end=True,
-        device='cpu',
-    )
-    print(f'Exported model: {exported}')
+weights = Path(sys.argv[1])
+exported = YOLO(str(weights)).export(
+    format='onnx',
+    imgsz=640,
+    opset=12,
+    simplify=True,
+    dynamic=False,
+    end2end=True,
+    device='cpu',
+)
+print(f'Exported model: {exported}')
 PY
 
 exported="$temporary_root/yolo26n.onnx"
-pose_exported="$temporary_root/yolo26n-pose.onnx"
-"$export_env/bin/python" - "$exported" "$pose_exported" <<'PY'
+"$export_env/bin/python" - "$exported" <<'PY'
 from pathlib import Path
 import sys
 
@@ -110,49 +98,27 @@ import numpy as np
 import onnxruntime as ort
 
 
-for model_arg, expected_shape in zip(
-    sys.argv[1:], ((1, 300, 6), (1, 300, 57))
-):
-    path = Path(model_arg)
-    session = ort.InferenceSession(
-        str(path), providers=['CPUExecutionProvider']
+path = Path(sys.argv[1])
+session = ort.InferenceSession(
+    str(path), providers=['CPUExecutionProvider']
+)
+input_name = session.get_inputs()[0].name
+output = session.run(
+    None,
+    {input_name: np.zeros((1, 3, 640, 640), dtype=np.float32)},
+)[0]
+if output.shape != (1, 300, 6):
+    raise RuntimeError(
+        f'unexpected {path.name} output shape: {output.shape}'
     )
-    input_name = session.get_inputs()[0].name
-    output = session.run(
-        None,
-        {input_name: np.zeros((1, 3, 640, 640), dtype=np.float32)},
-    )[0]
-    if output.shape != expected_shape:
-        raise RuntimeError(
-            f'unexpected {path.name} output shape: {output.shape}'
-        )
-    if not np.all(np.isfinite(output)):
-        raise RuntimeError(f'{path.name} output contains non-finite values')
-    print(
-        f'Validated {path.name} with ONNX Runtime {ort.__version__}: '
-        f'output={output.shape}'
-    )
+if not np.all(np.isfinite(output)):
+    raise RuntimeError(f'{path.name} output contains non-finite values')
+print(
+    f'Validated {path.name} with ONNX Runtime {ort.__version__}: '
+    f'output={output.shape}'
+)
 PY
 
 install -m 0644 "$exported" "$model_path"
-install -m 0644 "$pose_exported" "$pose_model_path"
-PYTHONPATH="$runtime_site:$repository_root/homecam_agent/homecam_detector${PYTHONPATH:+:$PYTHONPATH}" \
-  python3 - "$model_path" "$pose_model_path" <<'PY'
-import sys
-
-import numpy as np
-
-from homecam_detector.pose import PersonPoseEstimator
-
-
-# The detection model's output shape was validated with ONNX Runtime above;
-# the homecam detector package keeps only the pose loader.
-pose_estimator = PersonPoseEstimator(sys.argv[2])
-pose = pose_estimator.estimate(np.zeros((400, 640, 3), dtype=np.uint8))
-if pose is not None:
-    raise RuntimeError('blank frame unexpectedly returned a person pose')
-print('Validated pose with the homecam runtime loader')
-PY
-sha256sum "$model_path" "$pose_model_path"
+sha256sum "$model_path"
 echo "Prepared detection model: $model_path"
-echo "Prepared person pose model: $pose_model_path"

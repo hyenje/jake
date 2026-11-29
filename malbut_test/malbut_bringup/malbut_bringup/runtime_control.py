@@ -44,11 +44,10 @@ STATE_TOPIC = '/malbut/localization/state'
 PREPARE_PREFIX = '/malbut/runtime/prepare/'
 
 # Depend on the function, not its BASE arbitration lock. In particular,
-# fall_confirmation and speech do not require a running navigation stack.
+# speech does not require a running navigation stack.
 PROFILES = {
     'manual_drive': ('motion',),
     'follow_person': ('motion', 'planning', 'person_perception'),
-    'fall_approach': ('motion', 'planning'),
     'navigate_to_pose': ('motion', 'planning'),
     'spin': ('motion',),
     'backup': ('motion',),
@@ -469,7 +468,7 @@ class RuntimeControl(Node):
         if 'planning' in needed and not (self._map_initialized or self._mapping_ready):
             raise RuntimeError('map provider unavailable; select a valid map')
         # Navigation and feature input processing sleep. map_server/AMCL stay
-        # active: particles, location, TF and fall geometry need no wake logic.
+        # active: particles, location and TF need no wake logic.
         for group in ('motion', 'planning'):
             if group not in needed:
                 continue

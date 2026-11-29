@@ -1,7 +1,6 @@
 """Check independent modules without hardware, inference, APIs, or motion."""
 
 import importlib.util
-import json
 from pathlib import Path
 import sys
 from xml.etree import ElementTree
@@ -35,7 +34,6 @@ def launch_module(tmp_path, monkeypatch):
     monkeypatch.delenv('HOMECAM_BACKEND_URL', raising=False)
     monkeypatch.delenv('HOMECAM_DEVICE_TOKEN_FILE', raising=False)
     monkeypatch.delenv('HOMECAM_DEVICE_ID', raising=False)
-    monkeypatch.setenv('MALBUT_FALL_CONFIG', str(tmp_path / 'unconfigured-fall.json'))
     source = ROOT / 'malbut_bringup/launch/robot.launch.py'
     spec = importlib.util.spec_from_file_location('robot_launch', source)
     module = importlib.util.module_from_spec(spec)
@@ -44,15 +42,14 @@ def launch_module(tmp_path, monkeypatch):
     cache = tmp_path / 'home/.cache'
     monkeypatch.setenv('XDG_CACHE_HOME', str(cache))
     for name, environment in (('malbut_yolo', 'MALBUT_YOLO_RUNTIME'),
-                              ('malbut_reid', 'MALBUT_REID_RUNTIME'),
-                              ('malbut_fall_pose', 'MALBUT_FALL_POSE_RUNTIME')):
+                              ('malbut_reid', 'MALBUT_REID_RUNTIME')):
         runtime = cache / name / 'runtime'
         monkeypatch.setenv(environment, str(runtime))
         executable = runtime / 'bin/python'
         executable.parent.mkdir(parents=True, exist_ok=True)
         executable.write_text('#!/bin/sh\nexit 0\n')
         executable.chmod(0o755)
-    for name in ('yolo26n.pt', 'yolo26s-pose.onnx', 'osnet_ain_x1_0_msmt17.onnx'):
+    for name in ('yolo26n.pt', 'osnet_ain_x1_0_msmt17.onnx'):
         model = cache / 'malbut_perception' / name
         model.parent.mkdir(parents=True, exist_ok=True)
         model.write_bytes(b'not executed during this launch composition test')
@@ -422,23 +419,6 @@ def test_nav2_preserves_custom_navigation_trees(launch_module, tmp_path):
     assert components['bt_navigator']['parameters'][1] == {'use_sim_time': False}
 
 
-@pytest.fixture
-def fall_config(tmp_path):
-    """Use test-only limits; never create a key, database or Cloud connection."""
-    path = tmp_path / 'fall settings.json'
-    path.write_text(json.dumps({
-        'device_id': 'test-robot', 'journal_path': str(tmp_path / 'journal.sqlite'),
-        'cloud_key_file': str(tmp_path / 'not-read.key'), 'model': 'gemma4:31b',
-        'image_topic': '/configured/rgb', 'retention_s': 10,
-        'buffer_bytes': 10000000, 'buffer_frames': 100, 'input_fps': 5,
-        'max_source_age_s': 1, 'control_lease_s': 5,
-        'policy': {'retry_interval_s': 3, 'max_person_observation_age_s': 2,
-                   'clip_window_s': 5, 'max_frame_age_s': 2, 'max_calls_per_minute': 5,
-                   'max_incidents': 10, 'max_images': 12},
-    }))
-    return path
-
-
 def test_robot_contains_only_shared_nodes_and_no_external_readiness_gate(launch_module):
     context = _context(launch_module)
     actions = launch_module._setup(context)
@@ -561,16 +541,16 @@ def test_default_map_contains_only_unknown_cells_and_is_deployed_identically():
         assert (source / name).read_bytes() == (deployed / name).read_bytes()
 
 
-def test_aggregate_schedules_modules_with_only_a_read_only_observer(launch_module, fall_config):
+def test_aggregate_schedules_modules_with_only_a_read_only_observer(launch_module):
     module = _load('bringup')
-    context = _context(module, fall_monitor='true', fall_config=str(fall_config))
+    context = _context(module)
     actions = module._setup(context)
     includes = _included_modules(actions)
     assert set(includes) == {
-        'robot', 'tracking', 'patrol', 'autoslam', 'manual', 'relocalization', 'fall', 'speech',
+        'robot', 'tracking', 'patrol', 'autoslam', 'manual', 'relocalization', 'speech',
         'agent'}
-    # After fall and speech, so the Agent sees which of them started.
-    assert list(includes)[-3:] == ['fall', 'speech', 'agent']
+    # After speech, so the Agent sees whether speech started.
+    assert list(includes)[-2:] == ['speech', 'agent']
     observer, = _nodes(actions, 'wait_for_robot')
     observed = _parameters(context, observer)
     assert observed['observe_only'] is True and observed['speech'] is True
@@ -592,7 +572,7 @@ def test_aggregate_schedules_modules_with_only_a_read_only_observer(launch_modul
 def test_optional_modules_can_all_be_disabled(launch_module):
     module = _load('bringup')
     context = _context(module, perception='false', patrol='false', autoslam='false',
-                       manual='false', relocalization='false', fall_monitor='false',
+                       manual='false', relocalization='false',
                        homecam='false', speech='false')
     includes = _included_modules(module._setup(context))
     assert set(includes) == {'robot'}
@@ -638,11 +618,11 @@ def test_startup_remembers_selected_map_but_explicit_map_wins(launch_module, tmp
 
 
 @pytest.mark.parametrize('name', [
-    'robot', 'tracking', 'patrol', 'autoslam', 'manual', 'relocalization', 'homecam', 'fall'])
+    'robot', 'tracking', 'patrol', 'autoslam', 'manual', 'relocalization', 'homecam'])
 def test_standalone_module_constructs_without_any_running_ros_peer(
-        launch_module, fall_config, name):
+        launch_module, name):
     module = _load(name)
-    context = _context(module, fall_monitor='true', fall_config=str(fall_config))
+    context = _context(module)
     context.environment['HOMECAM_BACKEND_URL'] = 'https://robot.example.com'
     actions = module._setup(context)
     assert actions
@@ -651,17 +631,14 @@ def test_standalone_module_constructs_without_any_running_ros_peer(
                    for action in actions)
 
 
-def test_missing_optional_model_does_not_prevent_other_modules(launch_module, fall_config):
+def test_missing_optional_model_does_not_prevent_other_modules(launch_module):
     top = _load('bringup')
-    context = _context(top, python_executable='/missing/yolo',
-                       fall_monitor='true', fall_config=str(fall_config),
-                       fall_pose_model_path='/missing/pose')
+    context = _context(top, python_executable='/missing/yolo')
     scheduled = _included_modules(top._setup(context))
-    assert {'tracking', 'fall', 'speech', 'robot'} <= scheduled.keys()
-    for name in ('tracking', 'fall'):
-        result = _module_setup(name, context)
-        assert len(result) == 1 and isinstance(result[0], LogInfo)
-        assert context.locals.malbut_modules[name]
+    assert {'tracking', 'speech', 'robot'} <= scheduled.keys()
+    result = _module_setup('tracking', context)
+    assert len(result) == 1 and isinstance(result[0], LogInfo)
+    assert context.locals.malbut_modules['tracking']
     for name in ('robot', 'patrol', 'autoslam'):
         assert _module_setup(name, context)
         assert context.locals.malbut_modules[name] == ''
@@ -752,8 +729,7 @@ def test_application_topic_wiring_and_manual_input_are_preserved(launch_module):
 
 def test_simulation_clock_reaches_runtime_modules(launch_module):
     module = _load('bringup')
-    context = _context(module, use_sim_time='true', speech='false',
-                       homecam='false', fall_monitor='false')
+    context = _context(module, use_sim_time='true', speech='false', homecam='false')
     includes = _included_modules(module._setup(context))
     for name in ('robot', 'tracking', 'patrol', 'autoslam', 'manual'):
         assert includes[name]['use_sim_time'] == 'true'
@@ -780,325 +756,38 @@ def test_relocalization_uses_common_lidar_and_clock(launch_module):
         'scan_topic': '/scan_raw', 'use_sim_time': False}
 
 
-def test_media_and_fall_share_session_ids_without_start_order(launch_module, fall_config):
-    from uuid import UUID
-    top = _load('bringup')
-    previous = None
-    for _ in range(2):
-        context = _context(top, speech='false', fall_config=str(fall_config))
-        context.environment['HOMECAM_BACKEND_URL'] = 'https://robot.example.com'
-        modules = _included_modules(top._setup(context))
-        for peer in ('manager', 'bridge', 'vlm'):
-            key = 'fall_' + peer + '_runtime_id'
-            assert UUID(modules['fall'][key])
-            assert modules['fall'][key] == modules['homecam'][key]
-        assert modules['fall']['fall_bridge_runtime_id'] != previous
-        previous = modules['fall']['fall_bridge_runtime_id']
-        context.launch_configurations.update(modules['fall'])
-        actions = _load('fall')._setup(context)
-        assert not _nodes(actions, 'agent_communication')  # The agent module runs the rules.
-        context.locals.malbut_modules['fall'] = ''
-        # As the include does: Bringup's settings, then the module's own defaults.
-        context.launch_configurations.update(modules['agent'], agent_speech='auto',
-                                             agent_fall_rules='auto')
-        rules = _arguments(context, _nodes(_load('agent')._setup(context),
-                                           'agent_communication')[0])
-        monitor = _parameters(context, _nodes(actions, 'malbut-fall-monitor')[0])
-        pose = _parameters(context, _nodes(actions, 'homecam_detector_node')[0])
-        assert rules[rules.index('--fall-runtime-id') + 1] == monitor['manager_runtime_id']
-        assert (rules[rules.index('--fall-vlm-runtime-id') + 1] == monitor['runtime_id']
-                == pose['fall_runtime_id'])
-        assert (rules[rules.index('--fall-bridge-runtime-id') + 1]
-                == modules['fall']['fall_bridge_runtime_id'])
-
-
-@pytest.mark.parametrize('speech', [True, False])
-def test_agent_local_parameters_apply_only_when_speech_runs(launch_module, speech):
+def test_agent_local_parameters_apply_when_speech_runs(launch_module):
     config = Path.home() / '.config/malbut/agent.yaml'
     config.parent.mkdir(parents=True)
     config.write_text('/**:\n  ros__parameters:\n    speech_prefetch_enabled: true\n')
     module = _load('agent')
-    ids = {f'fall_{peer}_runtime_id': peer + '-id' for peer in ('manager', 'bridge', 'vlm')}
-    context = _context(module, speech_python_executable=sys.executable,
-                       agent_speech=str(speech).lower(), agent_fall_rules='true', **ids)
+    context = _context(module, speech_python_executable=sys.executable, agent_speech='true')
     node, = _nodes(module._setup(context), 'agent_communication')
     parameters = evaluate_parameters(context, node._Node__parameters)
-    assert (config in parameters) is speech
+    assert config in parameters
 
 
-@pytest.mark.parametrize('started,speech,rules', [
-    ({'fall': '', 'speech': ''}, True, True),
-    ({'fall': ''}, False, True),
-    ({'fall': '', 'speech': 'Speech STT configuration is missing'}, False, True),
-    ({'speech': '', 'fall': 'Invalid fall_config'}, True, False),
-])
-def test_agent_runs_only_the_parts_whose_modules_started(launch_module, started, speech, rules):
+def test_agent_runs_when_speech_module_started(launch_module):
     module = _load('agent')
-    ids = {f'fall_{peer}_runtime_id': peer + '-id' for peer in ('manager', 'bridge', 'vlm')}
-    context = _context(module, speech_python_executable=sys.executable, **ids)
-    context.extend_globals({'malbut_modular_bringup': True, 'malbut_modules': dict(started)})
+    context = _context(module, speech_python_executable=sys.executable)
+    context.extend_globals({'malbut_modular_bringup': True, 'malbut_modules': {'speech': ''}})
     node, = _nodes(module._setup(context), 'agent_communication')
     arguments = _arguments(context, node)
-    # Without STT and TTS there is no confirmation server: questions fail at once.
-    assert ('--no-speech' in arguments) is not speech
-    assert ('--provider' in arguments) is speech
-    assert ('--fall-rules' in arguments) is rules
-    if rules:
-        assert [arguments[arguments.index(flag) + 1] for flag in (
-            '--fall-runtime-id', '--fall-bridge-runtime-id', '--fall-vlm-runtime-id')] == [
-            'manager-id', 'bridge-id', 'vlm-id']
-    # Speech uses its own Python; the fall rules alone need only ROS.
+    assert '--provider' in arguments
+    assert '--no-speech' not in arguments
+    assert '--fall-rules' not in arguments
     prefix = perform_substitutions(context, node.process_description.prefix)
-    assert prefix == (sys.executable if speech else '')
-    # The fall rules live in this process, so it comes back after dying.
+    assert prefix == sys.executable
     assert node._ExecuteLocal__respawn is True
     assert node._ExecuteLocal__respawn_delay == 5.0
 
 
-def test_agent_without_a_started_fall_or_speech_module_is_reported(launch_module):
+def test_agent_without_a_started_speech_module_is_reported(launch_module):
     module = _load('agent')
     context = _context(module)
     context.extend_globals({'malbut_modular_bringup': True,
                             'malbut_modules': {'speech': 'Shared microphone unavailable'}})
     with pytest.raises(RuntimeError, match='nothing to run'):
-        module._setup(context)
-
-
-def test_fall_alone_brings_its_own_fall_rules(launch_module, fall_config):
-    module = _load('fall')
-    context = _context(module, fall_config=str(fall_config))
-    actions = module._setup(context)
-    rules = _arguments(context, _nodes(actions, 'agent_communication')[0])
-    monitor = _parameters(context, _nodes(actions, 'malbut-fall-monitor')[0])
-    assert rules[:2] == ['--no-speech', '--fall-rules']
-    assert rules[rules.index('--fall-runtime-id') + 1] == monitor['manager_runtime_id']
-    assert rules[rules.index('--fall-vlm-runtime-id') + 1] == monitor['runtime_id']
-
-
-def test_fall_starts_one_non_ros_uploader_with_shared_settings(launch_module, fall_config):
-    module = _load('fall')
-    context = _context(module, fall_config=str(fall_config))
-    context.environment.update(HOMECAM_BACKEND_URL='https://robot.example.com',
-                               HOMECAM_DEVICE_TOKEN_FILE='/protected/device.token',
-                               HOMECAM_DEVICE_ID='test-robot')
-    actions = module._setup(context)
-    workers = [a for a in actions if isinstance(a, ExecuteProcess) and not isinstance(a, Node)]
-    assert len(workers) == 1
-    worker = workers[0]
-    args = [perform_substitutions(context, part) for part in worker.cmd[1:]]
-    assert args[args.index('--journal') + 1] == json.loads(fall_config.read_text())['journal_path']
-    assert args[args.index('--device-id') + 1] == 'test-robot'
-    assert args[args.index('--base-url') + 1] == 'https://robot.example.com'
-    assert '--execute' in args and '--upload-clips' in args
-    assert not {'--once', '--ros-args', '--params-file', '--retry-auth-failed'} & set(args)
-    from launch_ros.substitutions import ExecutableInPackage
-    assert isinstance(worker.cmd[0][0], ExecutableInPackage)
-    assert worker._ExecuteLocal__respawn_delay == 5.0
-    assert worker._ExecuteLocal__respawn is True
-    assert len(_nodes(actions, 'malbut-fall-monitor')) == 1
-    assert len(_nodes(actions, 'homecam_detector_node')) == 1
-
-
-@pytest.mark.parametrize('environment', [
-    {}, {'HOMECAM_BACKEND_URL': 'https://robot.example.com'},
-    {'HOMECAM_BACKEND_URL': 'http://robot.example.com',
-     'HOMECAM_DEVICE_TOKEN_FILE': '/protected/device.token'},
-    {'HOMECAM_BACKEND_URL': 'https://robot.example.com',
-     'HOMECAM_DEVICE_TOKEN_FILE': '/protected/device.token', 'HOMECAM_DEVICE_ID': 'wrong'},
-])
-def test_upload_setup_failure_does_not_disable_detection(launch_module, fall_config, environment):
-    module = _load('fall')
-    context = _context(module, fall_config=str(fall_config))
-    context.environment.update(environment)
-    actions = module._setup(context)
-    assert {a.node_executable for a in actions if isinstance(a, Node)} == {
-        'malbut-fall-monitor', 'homecam_detector_node', 'agent_communication', 'fall_approach'}
-    assert not any(isinstance(a, ExecuteProcess) and not isinstance(a, Node) for a in actions)
-    assert any(isinstance(a, LogInfo) for a in actions)
-
-
-@pytest.mark.parametrize('overrides,enabled', [
-    ({}, True),  # On by default: the web starts Bringup with a fixed command.
-    ({'fall_full_view': 'false'}, False),
-    ({'fall_approach': 'false'}, False),  # Moving back needs the approach.
-])
-def test_the_whole_body_look_is_on_by_default_and_needs_the_approach(
-        launch_module, fall_config, overrides, enabled):
-    module = _load('fall')
-    context = _context(module, fall_config=str(fall_config), **overrides)
-    monitor, = _nodes(module._setup(context), 'malbut-fall-monitor')
-    assert _parameters(context, monitor)['full_view_enabled'] is enabled
-
-
-@pytest.mark.parametrize('overrides,enabled', [
-    ({}, True),  # SWM25-261: the one fall check by default.
-    ({'fall_approach': 'false'}, True),
-    ({'fall_flow': 'false', 'fall_approach': 'false'}, False),
-    ({'fall_flow': 'false'}, False),  # The earlier check, kept until the robot is checked.
-])
-def test_one_fall_flow_switch_reaches_the_monitor_and_the_fall_rules(
-        launch_module, fall_config, overrides, enabled):
-    module = _load('fall')
-    context = _context(module, fall_config=str(fall_config), **overrides)
-    actions = module._setup(context)
-    monitor, = _nodes(actions, 'malbut-fall-monitor')
-    assert _parameters(context, monitor)['flow_enabled'] is enabled
-    alone = _arguments(context, _nodes(actions, 'agent_communication')[0])
-    agent = _load('agent')
-    ids = {f'fall_{peer}_runtime_id': peer + '-id' for peer in ('manager', 'bridge', 'vlm')}
-    rules_context = _context(agent, **ids, **overrides)
-    rules_context.extend_globals({'malbut_modular_bringup': True,
-                                  'malbut_modules': {'fall': ''}})
-    rules = _arguments(rules_context, _nodes(agent._setup(rules_context),
-                                             'agent_communication')[0])
-    assert ('--fall-flow' in alone) is enabled and ('--fall-flow' in rules) is enabled
-    stationary = enabled and overrides.get('fall_approach') == 'false'
-    assert ('--no-fall-approach' in alone) is stationary
-    assert ('--no-fall-approach' in rules) is stationary
-
-
-def test_disabled_fall_never_starts_uploader(launch_module, fall_config):
-    module = _load('fall')
-    context = _context(module, fall_monitor='false', fall_config=str(fall_config))
-    context.environment.update(HOMECAM_BACKEND_URL='https://robot.example.com',
-                               HOMECAM_DEVICE_TOKEN_FILE='/protected/device.token')
-    assert not any(isinstance(a, ExecuteProcess) for a in module._setup(context))
-
-
-def test_upload_process_restarts_and_stops_with_launch_without_ros_arguments(
-        launch_module, fall_config, tmp_path, monkeypatch):
-    """Real launch child and real worker; fake HTTPS ack, no robot/VLM/server."""
-    from types import SimpleNamespace
-    from launch.actions import EmitEvent, RegisterEventHandler, TimerAction
-    from launch.event_handlers import OnProcessExit
-    from launch.events import Shutdown
-    from launch_ros.substitutions import ExecutableInPackage
-    from malbut_agent_server.adapters.outbound.sqlite_fall_journal import SqliteFallJournal
-    from malbut_agent_server.fall_upload_worker import _upload_lock
-
-    data = json.loads(fall_config.read_text())
-    journal_path = tmp_path / 'private/events.sqlite'
-    data['journal_path'] = str(journal_path)
-    fall_config.write_text(json.dumps(data))
-    with_journal = SqliteFallJournal(journal_path, device_id='test-robot')
-    try:
-        with_journal.append(
-            device_id='test-robot', boot_id='test-boot',
-            event=SimpleNamespace(incident_id='incident-test', event_id='event-test',
-                                  kind='incident_opened', reason=None, notification_level=None),
-            incident=SimpleNamespace(
-                incident_id='incident-test', revision=1,
-                state=SimpleNamespace(value='verifying'), fall_seen=False,
-                video=None, answer=None))
-    finally:
-        with_journal.close()
-    token = tmp_path / 'device.token'
-    token.write_text('test-device-token')
-    token.chmod(0o600)
-    first = tmp_path / 'first-launch'
-    received = tmp_path / 'received'
-    child = tmp_path / 'upload-test-entrypoint'
-    child.write_text(f'''#!{sys.executable}
-import io, json, sys, urllib.request
-from pathlib import Path
-from malbut_agent_server import fall_upload_worker as worker
-first = Path({str(first)!r})
-if not first.exists():
-    first.touch()
-    raise SystemExit(2)  # Simulated first startup failure, must respawn.
-def server(self, request, **kwargs):
-    payload = json.loads(request.data)
-    Path({str(received)!r}).write_text(payload['eventId'])
-    response = io.BytesIO(json.dumps(dict(stored=True, eventId=payload['eventId'])).encode())
-    response.status = 201
-    return response
-urllib.request.OpenerDirector.open = server
-def stop_when_idle(_):
-    raise KeyboardInterrupt
-worker.time.sleep = stop_when_idle
-raise SystemExit(worker.main())
-''')
-    child.chmod(0o700)
-    monkeypatch.setattr(ExecutableInPackage, 'perform', lambda self, context: str(child))
-    monkeypatch.setenv('ROS_LOG_DIR', str(tmp_path / 'ros-log'))
-    module = _load('fall')
-    context = _context(module, fall_config=str(fall_config))
-    context.environment.update(HOMECAM_BACKEND_URL='https://web.example.com',
-                               HOMECAM_DEVICE_TOKEN_FILE=str(token))
-    worker, = [a for a in module._setup(context)
-               if isinstance(a, ExecuteProcess) and not isinstance(a, Node)]
-    service = LaunchService()
-    service.include_launch_description(LaunchDescription([
-        RegisterEventHandler(OnProcessExit(
-            target_action=worker,
-            on_exit=lambda event, context: [EmitEvent(event=Shutdown(reason='test completed'))]
-            if event.returncode == 0 else [])),
-        worker,
-        TimerAction(period=15.0, actions=[EmitEvent(event=Shutdown(reason='test timeout'))]),
-    ]))
-    assert service.run() == 0
-    assert first.exists() and received.read_text() == 'event-test'
-    journal = SqliteFallJournal(journal_path, device_id='test-robot')
-    try:
-        assert journal.upload_status()[0]['status'] == 'stored'
-    finally:
-        journal.close()
-    with _upload_lock(journal_path):
-        pass  # Child shutdown released the lock; no orphaned sender remains.
-
-
-@pytest.mark.parametrize('cuda_mode', [None, 0o644, 0o755])
-def test_fall_python_uses_dedicated_runtime_even_with_legacy_cuda_dir(
-        tmp_path, monkeypatch, cuda_mode):
-    monkeypatch.setenv('XDG_CACHE_HOME', str(tmp_path))
-    monkeypatch.delenv('MALBUT_FALL_POSE_PYTHON', raising=False)
-    cuda_python = tmp_path / 'malbut_fall_pose/runtime-cuda/bin/python'
-    if cuda_mode is not None:
-        cuda_python.parent.mkdir(parents=True)
-        cuda_python.write_text('#!/bin/sh\nexit 0\n')
-        cuda_python.chmod(cuda_mode)
-    expected = tmp_path / 'malbut_fall_pose/runtime/bin/python'
-    for name in ('fall', 'bringup'):
-        module = _load(name)
-        context = _context(module)
-        assert context.launch_configurations['fall_pose_python_executable'] == str(expected)
-        assert context.launch_configurations['fall_pose_execution_provider'] == 'auto'
-        context = _context(module, fall_pose_python_executable='/explicit/python')
-        assert context.launch_configurations['fall_pose_python_executable'] == '/explicit/python'
-    monkeypatch.setenv('MALBUT_FALL_POSE_PYTHON', '/custom/python')
-    assert launch_support.defaults()['fall_pose_python_executable'] == '/custom/python'
-
-
-@pytest.mark.parametrize('overrides,expected', [
-    ({}, ('auto', 2, False, 1)),
-    ({'fall_pose_execution_provider': 'cpu', 'fall_pose_intra_op_num_threads': '0',
-      'fall_pose_allow_spinning': 'true', 'fall_pose_opencv_num_threads': '0'},
-     ('cpu', 0, True, 0)),
-    ({'fall_pose_execution_provider': 'cuda'}, ('cuda', 2, False, 1)),
-    ({'fall_pose_execution_provider': 'tensorrt'}, ('tensorrt', 2, False, 1)),
-])
-def test_fall_pose_keeps_robot_defaults(launch_module, fall_config, overrides, expected):
-    module = _load('fall')
-    context = _context(module, fall_config=str(fall_config), **overrides)
-    params = _parameters(context, _nodes(module._setup(context), 'homecam_detector_node')[0])
-    assert (params['pose_execution_provider'], params['pose_intra_op_num_threads'],
-            params['pose_allow_spinning'], params['pose_opencv_num_threads']) == expected
-    assert params['pose_keep_aspect'] is True and params['pose_inference_fps'] == 5.0
-    assert 'fall_only' not in params
-    if overrides == {}:
-        assert params['camera_roll_rad'] == pytest.approx(
-            float(context.launch_configurations['fall_camera_roll_rad']))
-
-
-@pytest.mark.parametrize('changes', [
-    {'fall_pose_execution_provider': 'invalid'}, {'fall_pose_intra_op_num_threads': '-1'},
-    {'fall_pose_allow_spinning': 'maybe'}, {'fall_pose_opencv_num_threads': '-1'},
-    {'fall_pose_model_path': '/missing/pose.onnx'},
-])
-def test_fall_rejects_invalid_local_setup(launch_module, fall_config, changes):
-    module = _load('fall')
-    with pytest.raises(RuntimeError):
-        context = _context(module, fall_config=str(fall_config), **changes)
         module._setup(context)
 
 

@@ -613,18 +613,6 @@ a:focus-visible {
   box-shadow: 0 0 0 3px rgb(237 113 56 / 0.2);
 }
 
-/* 목업 27번: 낙상 확인 중인 의심 장소. */
-.robot-map-fall-spot {
-  position: absolute;
-  z-index: 2;
-  width: 20px;
-  height: 20px;
-  border: 2px solid var(--ui-danger, #b42318);
-  border-radius: 50%;
-  background: var(--ui-danger-soft, #fde8e6);
-  transform: translate(-50%, -50%);
-}
-
 .robot-map-marker {
   position: absolute;
   z-index: 2;
@@ -2707,7 +2695,6 @@ a:focus-visible {
 .homecam-dashboard-shell .robot-map-legend span { display: inline-flex; align-items: center; gap: 7px; }
 .homecam-dashboard-shell .robot-map-legend i { width: 11px; height: 11px; border-radius: 50%; background: #3979d6; }
 .homecam-dashboard-shell .robot-map-legend i.is-goal { background: #e07a28; }
-.homecam-dashboard-shell .robot-map-legend i.is-fall-spot { border: 2px solid #b42318; background: #fde8e6; }
 .homecam-dashboard-shell .robot-map-legend i.is-route { width: 20px; height: 0; border-top: 2px dashed #e07a28; border-radius: 0; background: transparent; }
 .homecam-dashboard-shell .robot-map-legend i.is-room { border: 1px solid #0b3c45; border-radius: 3px; background: #dcebec; }
 .homecam-dashboard-shell .robot-map-legend i.is-zone { border: 1px solid #c0402f; border-radius: 3px; background: #f5cfc8; }
@@ -4683,7 +4670,7 @@ a:focus-visible {
 /* 아래 탭 */
 .ui-tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
-  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
   padding: 6px 4px calc(10px + env(safe-area-inset-bottom, 0px));
   background: var(--ui-surface); border-top: 1px solid var(--ui-border);
 }
@@ -4748,9 +4735,6 @@ a:focus-visible {
 }
 .homecam-dashboard-shell.ui-app .ui-map-legend span { gap: 0.3125rem; }
 .homecam-dashboard-shell.ui-app .ui-map-legend i.is-robot { width: 8px; height: 8px; background: var(--ui-accent); }
-.homecam-dashboard-shell.ui-app .ui-map-legend i.is-fall-spot {
-  width: 8px; height: 8px; border: 2px solid var(--ui-danger); background: transparent; box-sizing: border-box;
-}
 .homecam-dashboard-shell.ui-app .ui-map-legend i.is-goal {
   width: 8px; height: 8px; border-radius: 2px; background: var(--ui-warn); transform: rotate(45deg);
 }

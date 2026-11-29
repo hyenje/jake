@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { VoiceHistory } from "../voice-agent-contract";
 
 const operationNames: Record<string, string> = { homecam_status: "홈캠 상태", homecam_events: "감지 기록",
-  homecam_recordings: "저장 영상", homecam_falls: "낙상 기록", homecam_settings: "홈캠 설정", result_publish: "음성 작업" };
+  homecam_recordings: "저장 영상", homecam_settings: "홈캠 설정", result_publish: "음성 작업" };
 const stateNames: Record<string, string> = { pending: "처리 대기", completed: "처리 완료", failed: "실패",
   accepted: "접수", running: "실행 중", succeeded: "완료", canceled: "취소", unknown: "결과 확인 필요" };
 type View = { delegation: { enabled: boolean }; requests: VoiceHistory[] };
@@ -56,8 +56,8 @@ export function VoiceAgentPanel({ deviceId, isOwner = false, settings = false }:
     return <div className={`fall-settings-row ${!isOwner ? "is-dim" : ""}`}>
       <span>
         <strong>음성으로 홈캠 사용</strong>
-        <small>말벗 가까이에서 말하면 홈캠 상태와 기록을 듣고, 카메라·영상 소리·연속 녹화·낙상 감지를 켜고 끌 수 있어요.</small>
-        <small className="fall-voice-note ui-lines">{"끄면 기다리던 음성 요청도 취소돼요.\n보호자 관리와 클라우드 AI 확인 동의는 웹에서만 바꿀 수 있어요.\n영상 소리를 꺼도 말벗은 계속 말을 알아들어요."}</small>
+        <small>말벗 가까이에서 말하면 홈캠 상태와 기록을 듣고, 카메라·영상 소리·연속 녹화를 켜고 끌 수 있어요.</small>
+        <small className="fall-voice-note ui-lines">{"끄면 기다리던 음성 요청도 취소돼요.\n보호자 관리는 웹에서만 바꿀 수 있어요.\n영상 소리를 꺼도 말벗은 계속 말을 알아들어요."}</small>
         {error && <small className="fall-voice-note is-danger" role="alert">{error}</small>}
       </span>
       {/* 홈캠 설정의 다른 줄과 같은 스위치 모양(fall-switch). */}
@@ -69,26 +69,25 @@ export function VoiceAgentPanel({ deviceId, isOwner = false, settings = false }:
     <h3>음성 요청·결과</h3>
     {view && !view.requests.length && <p>아직 음성 요청 기록이 없습니다.</p>}
     {view?.requests.map((item) => <VoiceResult key={item.requestId} item={item} />)}
-    <small>접수·설정 저장과 로봇 실행·적용은 다릅니다. 낙상 설정의 적용 회신은 설정 화면에서 확인하세요.</small>
+    <small>접수·설정 저장과 로봇 실행·적용은 다릅니다.</small>
     {error && <p role="alert">{error}</p>}
   </section>;
 }
 
 function VoiceResult({ item }: { item: VoiceHistory }) {
   const result = item.reply?.result ?? {};
-  const entries = [result.events, result.recordings, result.incidents].find(Array.isArray) as Array<Record<string, unknown>> | undefined;
+  const entries = [result.events, result.recordings].find(Array.isArray) as Array<Record<string, unknown>> | undefined;
   return <article id={`voice-result-${item.requestId}`}>
     <p><strong>{typeof result.title === "string" ? result.title : operationNames[item.operation]} · {stateNames[String(result.state ?? item.state)] ?? item.state}</strong><br />
       <small>{new Date(item.createdAt).toLocaleString("ko-KR")}</small><br />
       {typeof result.summary === "string" ? result.summary : item.reply?.message ?? "처리 결과를 기다리고 있습니다."}</p>
     {item.operation === "homecam_status" && item.reply?.success && <p>
       저장된 설정: 카메라 {result.cameraEnabled ? "켜짐" : "꺼짐"} · 홈캠 마이크 {result.microphoneEnabled ? "켜짐" : "꺼짐"} ·
-      모니터링 {result.monitoringEnabled ? "켜짐" : "꺼짐"} · 낙상 감지 {result.fallEnabled ? "켜짐" : "꺼짐"}
+      모니터링 {result.monitoringEnabled ? "켜짐" : "꺼짐"}
     </p>}
-    {item.operation === "homecam_status" && item.reply?.success && <>
+    {item.operation === "homecam_status" && item.reply?.success && (
       <ApplyReceipt label="홈캠" value={result.mediaApplyReceipt} />
-      <ApplyReceipt label="낙상" value={result.fallApplyReceipt} />
-    </>}
+    )}
     {entries && (entries.length ? <ul>{entries.map((entry) => <li key={String(entry.id)}>
       {String(entry.eventType ?? entry.state ?? "저장 영상")} · {String(entry.occurredAt ?? entry.startedAt ?? "")}
       {referenceHref(entry.href) && <> · <a href={entry.href}>기록 열기</a></>}

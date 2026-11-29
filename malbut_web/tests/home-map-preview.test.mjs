@@ -15,8 +15,3 @@ test("the home map card keeps the overlay in the map's own proportions", async (
   assert.match(styles, /\.homecam-home-map-preview \{ container-type: size; \}/);
   assert.match(styles, /\.homecam-home-map-frame\[style\*="--map-ratio"\] \{\s*width: min\(100cqw, 100cqh \* var\(--map-ratio\)\);\s*height: auto;\s*aspect-ratio: var\(--map-ratio\);/);
 });
-
-test("the map-making card says fall detection rests while mapping", async () => {
-  const manager = await readFile(new URL("../app/components/real-robot-map-manager.tsx", import.meta.url), "utf8");
-  assert.match(manager, /지도를 만드는 동안 낙상 감지는 잠시 꺼져요\. 다 만들거나 멈추면 다시 켜져요\./);
-});

@@ -32,7 +32,6 @@ execution:
 | 우선순위 | 기능 | 자원 |
 |---|---|---|
 | `URGENT` | 수동 조작 (`manual_drive`), Bringup 복구 (`recovery`) | `BASE`, 복구는 `SPEAKER`도 |
-| `HIGH` | 낙상 확인 이동·질문 (`fall_approach`, `fall_confirmation`) | `BASE`, 질문은 `SPEAKER`도 |
 | `NORMAL` | 사람 추적, 목적지 이동, 자동 지도 만들기, 위치 보정 | `BASE` |
 | `LOW` | 순찰 (`patrol`) | `BASE` |
 

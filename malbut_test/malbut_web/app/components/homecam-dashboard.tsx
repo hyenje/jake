@@ -1,11 +1,9 @@
 "use client";
 
 import Image from "next/image";
-import { FallHomecamSettings } from "./fall-homecam-settings";
+import { HomecamSettings } from "./homecam-settings";
 import { VoiceAgentPanel } from "./voice-agent-panel";
-import { FallIncidentsPanel } from "./fall-incidents-panel";
-import { FallTimelinePanel, type TimelineMode } from "./fall-timeline-panel";
-import { subscribeFallPush } from "../lib/fall-push";
+import { subscribeWebPush } from "../lib/web-push";
 import { GuardiansSettings, OwnerTransferCard, type FamilyMember } from "./guardians-settings";
 import { KeyHealthNotice } from "./key-health-notice";
 import { ServiceKeysSettings } from "./service-keys-settings";
@@ -14,7 +12,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowClockwise,
   CaretRight,
-  CheckCircle,
   CornersOut,
   Info,
   MapTrifold,
@@ -27,7 +24,6 @@ import { UiTabBar } from "./ui-tab-bar";
 import { DisplayNameForm } from "./display-name-form";
 import { talkNote, type LiveTalk } from "../homecam-talk";
 import { withRo } from "../korean-particle";
-import { incidentBadges, incidentTitle, type BadgeTone, type IncidentSummary } from "../fall-incident-view";
 import {
   RobotMapPanel,
   RobotMapSummaryOverlay,
@@ -346,50 +342,6 @@ function normalizeDevice(value: unknown): HomecamDevice | null {
   };
 }
 
-const CARD_BADGE: Record<BadgeTone, string> = {
-  "is-alert": "is-danger", "is-info": "is-accent", "is-urgent": "is-urgent", "is-check": "is-warn",
-  "is-ok": "is-ok", "is-report": "is-report", "is-neutral": "", "is-step": "is-step",
-};
-
-/** 홈 탭·홈캠 탭 "확인이 필요해요" 카드(목업 34번): 사건 탭과 같은 배지·제목 규칙. */
-function OpenIncidentsCard({ incidents, loading, onOpenAll, onOpen }: {
-  incidents: IncidentSummary[];
-  loading: boolean;
-  onOpenAll: () => void;
-  onOpen: (incidentId: string) => void;
-}) {
-  return (
-    <article className="ui-card ui-incidents">
-      <div className="ui-card-head">
-        <h2>확인이 필요해요 <span>{incidents.length}건</span></h2>
-        <button type="button" className="ui-text-button" onClick={onOpenAll}>전체 보기</button>
-      </div>
-      {loading && incidents.length === 0 && <p className="ui-hint">사건을 확인하고 있어요…</p>}
-      {!loading && incidents.length === 0 && (
-        <p className="ui-safe"><CheckCircle size={20} weight="bold" aria-hidden="true" /> 확인할 사건이 없어요</p>
-      )}
-      {incidents.slice(0, 3).map((incident) => (
-        <button type="button" key={incident.incidentId}
-          className={`ui-incident ${incident.unacknowledged ? "is-urgent" : ""}`}
-          onClick={() => onOpen(incident.incidentId)}>
-          <span className="ui-badges">
-            {incidentBadges(incident).map(([tone, text]) => <span key={text} className={`ui-badge ${CARD_BADGE[tone]}`}>{text}</span>)}
-          </span>
-          <strong>{incidentTitle(incident)}</strong>
-          <small>{formatIncidentTime(incident.occurredAt)}{incident.aiFailed ? " · AI 판정 실패" : ""}</small>
-        </button>
-      ))}
-    </article>
-  );
-}
-
-function formatIncidentTime(value: string) {
-  const date = new Date(value);
-  const sameDay = date.toDateString() === new Date().toDateString();
-  const clock = date.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false });
-  return sameDay ? `오늘 ${clock}` : `${date.toLocaleDateString("ko-KR", { month: "long", day: "numeric" })} ${clock}`;
-}
-
 function formatLiveClock(value: number) {
   return new Intl.DateTimeFormat("ko-KR", {
     hour: "2-digit",
@@ -558,11 +510,6 @@ export function HomecamDashboard({
   const [availability, setAvailability] = useState<ApiAvailability>("loading");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
-  // Fall incidents needing a human: shown on home/live; the 사건 tab has the full list.
-  const [openIncidents, setOpenIncidents] = useState<IncidentSummary[]>([]);
-  const [incidentsLoading, setIncidentsLoading] = useState(false);
-  const [focusedIncidentId, setFocusedIncidentId] = useState("");
-  const [timelineMode, setTimelineMode] = useState<TimelineMode | null>(null);
   const [family, setFamily] = useState<FamilyMember[]>([]);
   const [familyLoading, setFamilyLoading] = useState(false);
   const [pushEnabled, setPushEnabled] = useState(false);
@@ -758,8 +705,6 @@ export function HomecamDashboard({
     const params = new URLSearchParams(window.location.search);
     const requestedView = params.get("view");
     const requestedDevice = params.get("device")?.trim() ?? "";
-    // Fall push notifications open /?view=events&device=…&incident=….
-    const requestedIncident = params.get("incident")?.trim() ?? "";
     const requestedMapMode = params.get("mapMode");
     window.queueMicrotask(() => {
       if (requestedDevice) setSelectedDeviceId(requestedDevice);
@@ -771,15 +716,10 @@ export function HomecamDashboard({
       ) {
         setMapEntryMode(requestedMapMode);
       }
-      if (requestedIncident) {
-        setFocusedIncidentId(requestedIncident);
-        setTab("events");
-      }
-      else if (
+      if (
         requestedView === "home" ||
         requestedView === "live" ||
         requestedView === "map" ||
-        requestedView === "events" ||
         requestedView === "robot" ||
         requestedView === "settings"
       ) {
@@ -797,14 +737,13 @@ export function HomecamDashboard({
     if (tab === "map") url.searchParams.set("mapMode", mapEntryMode);
     else url.searchParams.delete("mapMode");
     url.searchParams.delete("event");
-    if (tab === "events" && focusedIncidentId) url.searchParams.set("incident", focusedIncidentId);
-    else url.searchParams.delete("incident");
+    url.searchParams.delete("incident");
     window.history.replaceState(
       window.history.state,
       "",
       `${url.pathname}${url.search}${url.hash}`,
     );
-  }, [focusedIncidentId, mapEntryMode, tab]);
+  }, [mapEntryMode, tab]);
 
   useEffect(() => {
     const mediaQuery = window.matchMedia("(display-mode: standalone)");
@@ -866,34 +805,6 @@ export function HomecamDashboard({
       .catch(() => undefined);
     return () => controller.abort();
   }, [selectedDevice]);
-
-  const loadOpenIncidents = useCallback(async () => {
-    if (!selectedDevice || (LOCAL_HOME_CAM_DEMO && selectedDevice.id === LOCAL_DEMO_DEVICE_ID)) {
-      setOpenIncidents([]);
-      return;
-    }
-    setIncidentsLoading(true);
-    try {
-      const response = await fetch(
-        `/api/devices/${encodeURIComponent(selectedDevice.id)}/fall-incidents?filter=check`,
-        { cache: "no-store" },
-      );
-      const payload = asRecord(await response.json().catch(() => ({})));
-      if (!response.ok) throw new Error(stringValue(payload.error) ?? "사건을 불러오지 못했어요.");
-      const rows = Array.isArray(payload.incidents) ? payload.incidents.map(asRecord) : [];
-      // 사건 탭과 같은 요약(배지·제목 규칙을 같이 쓴다).
-      setOpenIncidents(rows.flatMap((row) => stringValue(row.incidentId) && stringValue(row.occurredAt)
-        ? [{ opinionCounts: {}, ...row } as IncidentSummary] : []));
-    } catch {
-      setOpenIncidents([]);
-    } finally {
-      setIncidentsLoading(false);
-    }
-  }, [selectedDevice]);
-
-  useEffect(() => {
-    if (tab === "home" || tab === "live") window.queueMicrotask(() => void loadOpenIncidents());
-  }, [loadOpenIncidents, tab]);
 
   const loadFamily = useCallback(async () => {
     if (!selectedDevice) return;
@@ -1076,7 +987,7 @@ export function HomecamDashboard({
       }
 
       if (!selectedDevice) throw new Error("알림을 받을 말벗을 먼저 골라 주세요.");
-      const saved = await subscribeFallPush(selectedDevice.id);
+      const saved = await subscribeWebPush(selectedDevice.id);
       setPushEnabled(true);
       setPushEndpointRegistrationCount((count) => Math.max(1, count + 1));
       setPushSubscriptionId(saved.subscriptionId);
@@ -1195,8 +1106,8 @@ export function HomecamDashboard({
       setTab(nextTab);
     }
   };
-  // 다섯 탭(홈·홈캠·사건·지도·설정)이 모두 같은 머리를 쓴다: 화면 이름 · 연결 상태 · 연결된 말벗.
-  // 화면마다 다른 버튼(사건 필터, 지도 모드)은 머리 아래 화면 쪽에 둔다. 홈캠의 영상·녹화 상태는 "현재 상태" 카드에 있다.
+  // 네 탭(홈·홈캠·지도·설정)이 모두 같은 머리를 쓴다: 화면 이름 · 연결 상태 · 연결된 말벗.
+  // 화면마다 다른 버튼(지도 모드)은 머리 아래 화면 쪽에 둔다. 홈캠의 영상·녹화 상태는 "현재 상태" 카드에 있다.
   const topHeader = (title: string) => (
     <header className="ui-top">
       <div className="ui-top-row">
@@ -1298,9 +1209,6 @@ export function HomecamDashboard({
                 <span className="ui-link-text">크게 보기</span>
               </span>
             </button>
-
-            <OpenIncidentsCard incidents={openIncidents} loading={incidentsLoading} onOpenAll={() => setTab("events")}
-              onOpen={(incidentId) => { setFocusedIncidentId(incidentId); setTab("events"); }} />
 
             <HomeMapSummary device={selectedDevice} robotSnapshot={homeRobot.robotSnapshot} semantics={homeRobot.semantics} onOpenMap={openMap} />
 
@@ -1456,41 +1364,7 @@ export function HomecamDashboard({
                 마이크를 켜면 스피커도 같이 켜져 통화처럼 서로 말할 수 있어요. 마이크는 보호자 누구나 켤 수 있고,
                 한 번에 한 명만 쓸 수 있어요. 영상에 집 안 소리를 보낼지는 설정 › 홈캠 설정 › 영상 소리에서 정해요(소유자).
               </p>
-
-              <OpenIncidentsCard incidents={openIncidents} loading={incidentsLoading} onOpenAll={() => setTab("events")}
-                onOpen={(incidentId) => { setFocusedIncidentId(incidentId); setTab("events"); }} />
             </div>
-          </section>
-        )}
-
-        {tab === "events" && (
-          <section className="homecam-section" aria-label="사건">
-            {selectedDevice && timelineMode ? (
-              <FallTimelinePanel
-                key={`${selectedDevice.id}-${timelineMode.kind}`}
-                deviceId={selectedDevice.id}
-                demo={LOCAL_HOME_CAM_DEMO && selectedDevice.id === LOCAL_DEMO_DEVICE_ID}
-                mode={timelineMode}
-                onBack={() => setTimelineMode(null)}
-                onOpenIncident={(incidentId) => { setFocusedIncidentId(incidentId); setTimelineMode(null); }}
-              />
-            ) : selectedDevice ? (
-              <FallIncidentsPanel
-                key={selectedDevice.id}
-                deviceId={selectedDevice.id}
-                demo={LOCAL_HOME_CAM_DEMO && selectedDevice.id === LOCAL_DEMO_DEVICE_ID}
-                initialIncidentId={focusedIncidentId || undefined}
-                onIncidentChange={(incidentId) => setFocusedIncidentId(incidentId ?? "")}
-                onOpenLive={() => void openLive()}
-                onOpenTimeline={(incident) => setTimelineMode(incident ? { kind: "recheck", ...incident } : { kind: "report" })}
-                header={topHeader("사건")}
-              />
-            ) : (
-              <>
-                {topHeader("사건")}
-                <div className="homecam-empty-state"><strong>등록된 말벗이 없어요</strong><p>말벗을 연결하면 낙상 사건이 여기에 표시됩니다.</p></div>
-              </>
-            )}
           </section>
         )}
 
@@ -1531,7 +1405,7 @@ export function HomecamDashboard({
               <span className="ui-group-title">우리 집 말벗</span>
               <div className="ui-card ui-list">
                 <button type="button" onClick={() => setSettingsView("homecam")}>
-                  <span><strong>홈캠 설정</strong><small>카메라 · 연속 녹화 · 낙상 감지 · 클라우드 AI · 영상 소리</small></span>
+                  <span><strong>홈캠 설정</strong><small>카메라 · 연속 녹화 · 영상 소리</small></span>
                   <CaretRight size={18} aria-hidden="true" />
                 </button>
                 <button type="button" onClick={() => setSettingsView("guardians")}>
@@ -1546,7 +1420,7 @@ export function HomecamDashboard({
                 )}
                 {isOwner && (
                   <button type="button" onClick={() => setSettingsView("keys")}>
-                    <span><strong>AI·서비스 키</strong><small>대화 · 날씨 · 낙상 AI 확인에 쓰는 키</small></span>
+                    <span><strong>AI·서비스 키</strong><small>대화 · 날씨에 쓰는 키</small></span>
                     <CaretRight size={18} aria-hidden="true" />
                   </button>
                 )}
@@ -1563,11 +1437,11 @@ export function HomecamDashboard({
               <span className="ui-group-title">알림</span>
               <article className="ui-card ui-setting">
                 <div className="ui-setting-row">
-                  <span><strong>낙상 알림</strong><small>낙상이 의심되면 알려 드려요. 아무도 의견을 남기지 않으면 재발신해요.</small></span>
+                  <span><strong>홈캠 알림</strong><small>사람·반려동물·움직임이 감지되면 알려 드려요.</small></span>
                   <Switch
                     checked={pushEnabled}
                     disabled={busy === "push"}
-                    label="낙상 알림"
+                    label="홈캠 알림"
                     onChange={() => void togglePush()}
                   />
                 </div>
@@ -1624,10 +1498,8 @@ export function HomecamDashboard({
           <section className="ui-screen ui-settings-sub" aria-label="홈캠 설정">
             {settingsBack("홈캠 설정")}
             {selectedDevice ? (
-              <FallHomecamSettings
+              <HomecamSettings
                 key={selectedDevice.id}
-                deviceId={selectedDevice.id}
-                demo={LOCAL_HOME_CAM_DEMO && selectedDevice.id === LOCAL_DEMO_DEVICE_ID}
                 isOwner={isOwner}
                 cameraEnabled={selectedDevice.cameraEnabled}
                 recordingEnabled={selectedDevice.monitoringEnabled}
@@ -1669,7 +1541,7 @@ export function HomecamDashboard({
             {isOwner && <article className="ui-card">
               <h2>등록 코드로 다시 등록</h2>
               <p className="ui-hint ui-long">소유자 계정을 쓸 수 없게 됐거나 말벗을 다른 집으로 옮길 때 써요. 새 등록 코드를 입력한 사람이 새 소유자가 되고, 지금의 소유자와 보호자는 모두 지워져요.</p>
-              <p className="ui-hint ui-long">지난 사건 기록과 의견을 지울지 남길지는 다시 등록할 때 골라요. 새 등록 코드는 말벗 팀에게 받을 수 있어요.</p>
+              <p className="ui-hint ui-long">이전 집에서 쓰던 AI·서비스 키를 지울지 남길지는 다시 등록할 때 골라요. 새 등록 코드는 말벗 팀에게 받을 수 있어요.</p>
               <a className="ui-button is-danger-line" href="/register">등록 코드 입력하기</a>
             </article>}
           </section>
@@ -1679,7 +1551,7 @@ export function HomecamDashboard({
           <section className="ui-screen ui-settings-sub" aria-label="이름 바꾸기">
             {settingsBack("이름 바꾸기")}
             <article className="ui-card">
-              <p className="ui-hint">함께 보는 다른 보호자에게 이 이름으로 보여요. 사건에 남긴 의견이나 처리한 사람도 이 이름으로 표시돼요.</p>
+              <p className="ui-hint">함께 보는 다른 보호자에게 이 이름으로 보여요.</p>
               <DisplayNameForm
                 initialName={account?.name ?? ""}
                 submitLabel="저장"

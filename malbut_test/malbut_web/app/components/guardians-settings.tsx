@@ -173,7 +173,7 @@ export function GuardiansSettings({ deviceId, isOwner, myUserId, family, loading
         ))}
         {confirm && (
           <div className="ui-confirm">
-            <span>{confirm.name} 님을 내보낼까요? 이 말벗의 영상과 사건을 더 볼 수 없어요.</span>
+            <span>{confirm.name} 님을 내보낼까요? 이 말벗의 영상과 지도를 더 볼 수 없어요.</span>
             <div className="ui-two-buttons">
               <button type="button" className="ui-button" onClick={() => setConfirm(null)}>취소</button>
               <button type="button" className="ui-button is-danger" onClick={() => void remove(confirm)}>내보내기</button>

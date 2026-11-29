@@ -1,13 +1,12 @@
 // Before a key is saved, the server asks the service once whether this key works for
-// what the 말벗 will do with it (2026-10-06 결정): OpenAI and Ollama get one very short
-// request to the model the robot actually uses; KMA gets one current-weather lookup.
+// what the 말벗 will do with it: OpenAI gets one very short request to the model
+// the robot actually uses; KMA gets one current-weather lookup.
 // The key is sent only to the service it belongs to and never logged.
 
-export type KeyCheckService = "openai" | "kma" | "fall";
-export type KeyCheck = "ok" | "invalid" | "quota" | "payment" | "no_model" | "unavailable";
+export type KeyCheckService = "openai" | "kma";
+export type KeyCheck = "ok" | "invalid" | "quota" | "no_model" | "unavailable";
 
 export const DEFAULT_OPENAI_MODEL = "gpt-5.6-luna";
-export const DEFAULT_FALL_MODEL = "gemma4:31b";
 const KMA_ENDPOINT = "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst";
 const TIMEOUT_MS = 10_000;
 
@@ -42,21 +41,6 @@ async function checkOpenAi(apiKey: string, model: string): Promise<KeyCheck> {
     return response.status === 404 || (await errorCode(response)).includes("model_not_found") ? "no_model" : "ok";
   }
   if (response.status === 429) return (await errorCode(response)).includes("insufficient_quota") ? "quota" : "unavailable";
-  return "unavailable";
-}
-
-/** Ollama Cloud: one chat turn that may answer with a single token. */
-async function checkOllama(apiKey: string, model: string): Promise<KeyCheck> {
-  const response = await call("https://ollama.com/api/chat", {
-    method: "POST",
-    headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-    body: JSON.stringify({ model, messages: [{ role: "user", content: "1" }], stream: false, options: { num_predict: 1 } }),
-  });
-  if (response.ok || response.status === 400) return "ok";
-  if (response.status === 401 || response.status === 403) return "invalid";
-  if (response.status === 402) return "payment";
-  if (response.status === 404) return "no_model";
-  if (response.status === 429) return "quota";
   return "unavailable";
 }
 
@@ -108,7 +92,6 @@ export async function checkServiceKey(input: {
 }): Promise<KeyCheck> {
   try {
     if (input.service === "openai") return await checkOpenAi(input.apiKey, input.model || DEFAULT_OPENAI_MODEL);
-    if (input.service === "fall") return await checkOllama(input.apiKey, input.model || DEFAULT_FALL_MODEL);
     return await checkKma(input.apiKey, input.now ?? new Date());
   } catch {
     // Timeout, network or redirect: we could not tell, so nothing is saved.
@@ -118,7 +101,6 @@ export async function checkServiceKey(input: {
 
 /** What the owner reads when a key is not saved (목업 13, 저장 실패). */
 export function keyCheckMessage(service: KeyCheckService, result: Exclude<KeyCheck, "ok">, model: string) {
-  if (result === "payment") return "Ollama 계정의 결제 또는 요금제를 확인해 주세요. 저장하지 않았어요.";
   if (result === "unavailable") return "지금 키를 확인할 수 없어요. 저장하지 않았어요. 잠시 뒤 다시 저장해 주세요.";
   if (result === "no_model") return `이 키로는 말벗이 쓰는 모델(${model})을 쓸 수 없어요. 저장하지 않았어요.`;
   if (result === "quota") {

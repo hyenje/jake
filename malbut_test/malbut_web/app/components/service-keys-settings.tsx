@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-type Service = "openai" | "kma" | "fall";
-type Problem = "missing" | "invalid" | "quota" | "payment" | null;
+type Service = "openai" | "kma";
+type Problem = "missing" | "invalid" | "quota" | null;
 type KeyView = {
   configured: boolean;
   last4: string | null;
@@ -32,13 +32,6 @@ const CARDS: Array<{
     without: "날씨를 물으면 확인할 수 없다고 말해요. 대화는 그대로 해요.",
     quota: "오늘 사용량을 넘었어요.",
   },
-  {
-    service: "fall", title: "낙상 AI 확인 · Ollama", desc: "낙상이 의심될 때 장면을 AI에게 한 번 더 보여 줘요.",
-    placeholder: "Ollama 키", link: { label: "Ollama에서 키 만들기 ›", href: "https://ollama.com/settings/keys" },
-    without: "낙상 감지와 알림은 계속하지만, AI 확인이 빠져 정확도가 떨어질 수 있어요.",
-    quota: "사용량을 넘었어요.",
-    note: "AI 확인을 쓸지는 설정 › 홈캠 설정의 \"클라우드 AI 확인 동의\"에서 정해요.",
-  },
 ];
 
 const EMPTY: KeyView = { configured: false, last4: null, keyVersion: 0, updatedAt: null, robotHasCurrent: false, problem: null };
@@ -56,11 +49,11 @@ const asView = (value: unknown): KeyView => {
     keyVersion: typeof raw.keyVersion === "number" ? raw.keyVersion : 0,
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : null,
     robotHasCurrent: raw.robotHasCurrent === true,
-    problem: raw.problem === "missing" || raw.problem === "invalid" || raw.problem === "quota" || raw.problem === "payment" ? raw.problem : null,
+    problem: raw.problem === "missing" || raw.problem === "invalid" || raw.problem === "quota" ? raw.problem : null,
   };
 };
 
-/** 설정 › AI·서비스 키 (목업 13, 소유자만): 대화·날씨·낙상 AI 키를 넣고 바꾸고 지운다. */
+/** 설정 › AI·서비스 키 (소유자만): 대화·날씨 키를 넣고 바꾸고 지운다. */
 export function ServiceKeysSettings({ deviceId, onBack, demo = false }: {
   deviceId: string;
   onBack: () => void;
@@ -68,9 +61,9 @@ export function ServiceKeysSettings({ deviceId, onBack, demo = false }: {
 }) {
   const base = `/api/devices/${encodeURIComponent(deviceId)}/service-keys`;
   const [views, setViews] = useState<Record<Service, KeyView> | null>(
-    demo ? { openai: EMPTY, kma: EMPTY, fall: EMPTY } : null);
+    demo ? { openai: EMPTY, kma: EMPTY } : null);
   const [loadError, setLoadError] = useState("");
-  const [drafts, setDrafts] = useState<Record<Service, string>>({ openai: "", kma: "", fall: "" });
+  const [drafts, setDrafts] = useState<Record<Service, string>>({ openai: "", kma: "" });
   const [editing, setEditing] = useState<Service | null>(null);
   const [checking, setChecking] = useState<Service | null>(null);
   const [errors, setErrors] = useState<Partial<Record<Service, string>>>({});
@@ -83,7 +76,7 @@ export function ServiceKeysSettings({ deviceId, onBack, demo = false }: {
       const response = await fetch(base, { cache: "no-store", credentials: "same-origin" });
       const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
       if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : "키를 불러오지 못했어요.");
-      setViews({ openai: asView(body.openai), kma: asView(body.kma), fall: asView(body.fall) });
+      setViews({ openai: asView(body.openai), kma: asView(body.kma) });
       setLoadError("");
     } catch (reason) {
       setLoadError(reason instanceof Error ? reason.message : "키를 불러오지 못했어요.");
@@ -167,7 +160,7 @@ export function ServiceKeysSettings({ deviceId, onBack, demo = false }: {
         <h1>AI·서비스 키</h1>
         <span className="ui-subhead-note">소유자 화면 · 보호자에게는 보이지 않아요</span>
       </div>
-      <p className="ui-info ui-long">말벗이 대화하고, 날씨를 알려 주고, 낙상을 한 번 더 확인할 때 쓰는 키예요. 요금은 키를 만든 계정으로 나가요. 여기 넣은 키는 이 말벗에만 쓰여요.</p>
+      <p className="ui-info ui-long">말벗이 대화하고, 날씨를 알려 줄 때 쓰는 키예요. 요금은 키를 만든 계정으로 나가요. 여기 넣은 키는 이 말벗에만 쓰여요.</p>
       {notice && <p className="ui-success" role="status">{notice}</p>}
       {loadError && <p className="ui-register-error" role="alert">{loadError}</p>}
       {!views && !loadError && <p className="ui-hint">키를 불러오는 중이에요…</p>}
@@ -182,10 +175,6 @@ export function ServiceKeysSettings({ deviceId, onBack, demo = false }: {
         if (isChecking) {
           state = "저장하기 전에 이 키를 쓸 수 있는지 확인하고 있어요."; tone = "info"; showInput = true;
           if (view.configured) { badge = "사용 중"; badgeTone = "ok"; }
-        } else if (view.problem === "payment" && (!managed || view.configured)) {
-          badge = "쓸 수 없음"; badgeTone = "bad"; tone = "bad";
-          showActions = managed && editing !== card.service; showInput = !managed || editing === card.service;
-          state = `Ollama 계정의 결제 또는 요금제를 확인한 뒤 키를 다시 확인하고 저장해 주세요. ${card.without}`;
         } else if (!managed && (view.problem === "invalid" || view.problem === "quota")) {
           badge = "쓸 수 없음"; badgeTone = "bad"; tone = "bad"; showInput = true;
           state = `말벗에 미리 들어 있는 팀 키를 쓸 수 없어요. ${card.without} 키를 넣어 주세요.`;

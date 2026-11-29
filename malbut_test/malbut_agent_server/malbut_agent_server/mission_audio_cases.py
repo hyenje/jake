@@ -54,15 +54,6 @@ NOTICE_TEXTS = {
     'navigation.confirmation_expired': '목적지 확인 시간이 지났어요. 다시 요청해 주세요.',
     'navigation.confirmation_changed': '확인 중 지도나 목적지가 변경되었거나 시간이 지났어요. 다시 요청해 주세요.',
     'homecam.permission_required': '웹에서 소유자의 음성 홈캠 조회 허용이 필요해요.',
-    'situation.no_response': '답변을 확인하지 못했어요. 도움이 필요한 상황으로 판단할게요.',
-    'situation.unclear': '상황을 충분히 확인하지 못했어요. 도움이 필요한 상황으로 판단할게요.',
-    'situation.help_needed': '도움이 필요하신 것으로 확인했어요.',
-    'situation.help_not_needed': '알겠어요. 도움이 필요하지 않으신 것으로 확인했어요.',
-    'fall_check.start': '낙상이 의심돼서 먼저 확인할게요.',
-    'fall_check.busy': '지금 확인 중이에요. 잠시만요.',
-    'fall_check.help': '보호자에게 바로 알릴게요.',
-    'fall_check.stopped': '알겠어요. 확인을 멈추고 보호자에게 알릴게요.',
-    'fall_check.movement_blocked': '낙상 확인 중이라 잠시 이동할 수 없어요.',
 }
 
 EVENT_AUDIO_IDS = {

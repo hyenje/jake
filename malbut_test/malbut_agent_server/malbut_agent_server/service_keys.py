@@ -1,6 +1,6 @@
 """The OpenAI (대화·목소리) and KMA (날씨) keys the owner sets on the web.
 
-Rules (agreed 2026-10-06, the same as the fall Cloud key):
+Rules (agreed 2026-10-06):
 - No version file: the web never managed this key. Use the key from the
   environment (the team key exported before bringup), exactly as before.
 - A version file: the web manages it. Use the key file; when the owner deleted
@@ -14,6 +14,8 @@ never logged; only how it did ("health") is shared, as a short code.
 import json
 import os
 import re
+import stat
+import tempfile
 import threading
 from functools import lru_cache
 from pathlib import Path
@@ -22,6 +24,46 @@ DEFAULT_KEY_DIR = '~/.config/malbut/keys'
 ENV_NAMES = {'openai': 'OPENAI_API_KEY', 'kma': 'KMA_SERVICE_KEY'}
 HEALTH_STATES = ('ok', 'missing', 'invalid', 'quota')
 _CODE = re.compile(r'[a-z0-9_]{1,64}')
+
+
+def read_token(path):
+    """Read a protected device credential file (0600 or 0640, no symlinks)."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid not in {0, os.getuid()}
+                or stat.S_IMODE(info.st_mode) & 0o027):
+            raise ValueError('token file must be protected (0600 or 0640)')
+        content = os.read(fd, 4097)
+        if len(content) > 4096:
+            raise ValueError('token file too large')
+        return content.decode('utf-8').strip()
+    finally:
+        os.close(fd)
+
+
+def write_private_file(path: Path, data: bytes):
+    """Atomic 0600 write next to the target; the rename is durable before returning."""
+    # Unique 0600 temp name: a file left by a crash never blocks the next write.
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}.', suffix='.tmp')
+    try:
+        try:
+            os.write(fd, data)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)  # make the rename durable before the version file
+    finally:
+        os.close(directory)
 
 
 def key_dir(environ=None):
