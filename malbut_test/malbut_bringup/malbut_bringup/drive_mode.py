@@ -79,21 +79,23 @@ def last_patrol(status):
             'inaccessible_rooms': _rooms(status.get('inaccessible_rooms'))}
 
 
-def robot_drive_mode(system, patrol, tracking, *, ready, can_follow):
+def robot_drive_mode(system, patrol, tracking, *, ready, can_follow, can_patrol=None):
     """
     Return the drive mode for the state upload.
 
     ``patrol`` and ``tracking`` are the latest ``/patrol/status`` and
     ``/tracking/person/status`` (None when not received). ``ready`` says the robot
     drives on a saved map with a known position; ``can_follow`` that the person
-    following server is up.
+    following server is up (or configured on-demand); ``can_patrol`` overrides
+    patrol availability when patrol runs on-demand before publishing status.
     """
     mission = drive_mission(system)
     patrol = patrol if isinstance(patrol, dict) else None
     tracking = tracking if isinstance(tracking, dict) else None
+    patrol_available = (patrol is not None) if can_patrol is None else bool(can_patrol)
     available = []
     if ready and mission is None:
-        available += ['patrol'] if patrol is not None else []
+        available += ['patrol'] if patrol_available else []
         available += ['person_following'] if can_follow else []
     detail = {
         'available_modes': available,

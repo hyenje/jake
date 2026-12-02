@@ -99,6 +99,10 @@ def defaults():
         'dnn_target': 'auto',
         'publish_debug_image': 'false',
         'sensor_timeout_s': '3.0',
+        'on_demand_modules': 'false',
+        'on_demand_specs': '',
+        'on_demand_idle_timeout_s': '90.0',
+        'on_demand_start_timeout_s': '45.0',
     }
     values.update(patrol='true', autoslam='true', manual='true', homecam='auto')
     return values
