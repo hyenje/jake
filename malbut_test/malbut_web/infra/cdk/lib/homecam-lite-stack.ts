@@ -254,6 +254,8 @@ export class HomecamLiteStack extends Stack {
           "kinesisvideo:DescribeStream",
           "kinesisvideo:GetHLSStreamingSessionURL",
           "kinesisvideo:ListFragments",
+          // Fall AI review stills (moment to +5 s).
+          "kinesisvideo:GetImages",
         ],
         resources: streamArns,
       }),

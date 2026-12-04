@@ -596,6 +596,10 @@ def test_ros_communication_emits_waterfall_and_optional_snapshot(tmp_path, monke
         'malbut_agent_server.manager_client.ManagerClient',
         lambda *_args, **_kwargs: SimpleNamespace(close=lambda: None),
     )
+    monkeypatch.setattr(
+        ros_communication, 'SituationActionServer',
+        lambda *_args, **_kwargs: SimpleNamespace(active=False, close=lambda: None, destroy=lambda: None),
+    )
 
     db_path = str(tmp_path / 'ros_dialogue.sqlite3')
     snap_path = tmp_path / 'turn_metrics.json'

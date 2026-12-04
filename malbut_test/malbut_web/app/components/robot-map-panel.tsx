@@ -19,6 +19,7 @@ import { ManagedRobotTools } from "./managed-robot-tools";
 import { useManagedRobotWorkspace } from "./managed-robot-workspace";
 import { MapDrivePad, RealRobotMapManager, useMapLabels } from "./real-robot-map-manager";
 import { mapCheckCard, mapCheckDriveHint, mapCheckFacts, readMapCheck } from "../robot-map-check-copy";
+import { fallCheckView } from "../robot-fall-check-copy";
 import {
   NAVIGATION_ESCAPING_NOTE, NAVIGATION_ESCAPING_TITLE, NAVIGATION_FAILED_TITLE, navigationFailureCopy,
 } from "../robot-navigation-copy";
@@ -373,6 +374,8 @@ export function RobotMapPanel({
   const autonomousModeActive = Boolean(driveMode && ![
     "idle", "destination",
   ].includes(driveMode.mode) && !["idle", "failed"].includes(driveMode.state));
+  // Display only; the system manager arbitrates all mission requests by priority.
+  const fallCheck = fallCheckView(driveMode?.detail);
   const navigationDriving = navigation?.state === "driving" || navigation?.state === "canceling";
   const navigationSession = typeof navigation?.session_id === "string" ? navigation.session_id : "";
   const previewToken = previewExpiresAt > clockNow && typeof navigationPreview?.preview_token === "string"
@@ -1641,6 +1644,10 @@ export function RobotMapPanel({
             );
             return <span className={`robot-map-goal ${runtimeMode === "mapping" ? "is-exploration" : ""}`} style={{ left: `${goal.left}%`, top: `${goal.top}%` }} aria-label={runtimeMode === "mapping" ? "다음 자동 탐색 목표" : "선택한 목적지"} />;
           })()}
+        {fallCheck?.target && (() => {
+          const spot = worldToPercent(fallCheck.target.x, fallCheck.target.y, snapshot.map.geometry);
+          return <span className="robot-map-fall-spot" style={{ left: `${spot.left}%`, top: `${spot.top}%` }} aria-label="낙상 의심 장소" />;
+        })()}
         {marker && (
           <span
             className={`robot-map-marker ${navigationDriving ? "is-driving" : ""}`}
@@ -1664,6 +1671,7 @@ export function RobotMapPanel({
   const mapLegend = (
     <div className="robot-map-legend ui-map-legend">
       <span><i className="is-robot" />말벗</span>
+      {fallCheck?.target && <span><i className="is-fall-spot" />낙상 의심 장소</span>}
       <span><i className="is-goal" />목적지</span>
       <span><i className="is-route" />경로</span>
       {roomDrafts.length > 0 && <span><i className="is-room" />방 경계·이름</span>}
@@ -1700,6 +1708,7 @@ export function RobotMapPanel({
             <strong className="ui-map-status-title">
               {mapping && realRobot ? "새 지도를 만들고 있어요 · 지도 관리에서 진행을 볼 수 있어요"
                 : mapping ? snapshot?.state?.message ?? MAPPING_STEPS[Math.max(0, mappingStep)].label
+                : fallCheck ? fallCheck.title
                 : showCheckCard && checkCard ? checkCard.title
                 : navigationEscaping ? NAVIGATION_ESCAPING_TITLE
                 : navigationFailed ? NAVIGATION_FAILED_TITLE
@@ -1709,7 +1718,12 @@ export function RobotMapPanel({
                       : navigating ? "지도에서 목적지를 골라 주세요"
                         : robotActivityTitle(snapshot)}
             </strong>
-            {!mapping && showCheckCard && checkCard && (
+            {!mapping && fallCheck && (
+              <>
+                <span className="ui-map-status-detail">{fallCheck.detail}</span>
+              </>
+            )}
+            {!mapping && !fallCheck && showCheckCard && checkCard && (
               <>
                 <div role="status" className={`ui-map-notice is-${checkCard.tone}`}>{checkCard.note}</div>
                 {isOwner && checkCard.relocalize && (
@@ -1922,7 +1936,8 @@ export function RobotMapPanel({
                       ? { mode: "patrol", thoroughness: patrolLevel }
                       : { mode: "patrol" })}
                     disabled={!isOwner || !snapshot?.online || snapshot?.state?.localization.state !== "ok" || navigationBusy || autonomousModeActive || !availableAutonomousModes.includes("patrol") || Boolean(activeCommand) || busy}
-                  >방 순찰 시작</button>
+                  >{isRecord(driveMode?.detail?.last_patrol) && driveMode?.detail?.last_patrol.outcome === "fall_check"
+                      ? "순찰 다시 시작" : "방 순찰 시작"}</button>
                   {/* 실로봇에는 자율 배회 기능이 없다(시뮬레이터 데모 전용). */}
                   {!realRobot && (
                     <button
@@ -3507,6 +3522,8 @@ export function robotActivityTitle(snapshot: RobotSnapshot | null): string {
     if (step) return state.message ?? step.label;
   }
   const driveMode = state?.driveMode;
+  const fallCheck = fallCheckView(driveMode?.detail);
+  if (fallCheck) return fallCheck.title;
   const navigation = state?.target;
   if (navigation?.state === "escaping") return NAVIGATION_ESCAPING_TITLE;
   if (navigation?.state === "driving" || navigation?.state === "canceling") return "주변 장애물을 확인하며 이동하고 있어요";
@@ -3648,6 +3665,29 @@ function lastPatrolCopy(value: RobotDriveModeSnapshot | undefined) {
   if (result.outcome === "stopped") {
     return { tone: "neutral", title: "순찰을 중지했어요",
       lines: [roomLine ? `${roomLine} · 집의 ${percent}%까지 살펴봤어요` : `집의 ${percent}%까지 살펴봤어요`] };
+  }
+  if (result.outcome === "fall_check") {
+    // 목업 17번 · 낙상 확인으로 멈춤: 순찰은 스스로 다시 시작하지 않는다.
+    const at = typeof result.stopped_at === "string" && Number.isFinite(Date.parse(result.stopped_at))
+      ? new Date(result.stopped_at).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false })
+      : null;
+    const offFloor = result.fall_result === "off_floor";
+    const outcome = result.fall_result === "not_a_person"
+      ? (result.returned === true ? "확인 결과: 사람 아님 · 원래 자리로 돌아왔어요" : "확인 결과: 사람 아님")
+      : offFloor ? (result.returned === true ? "확인 결과: 앉아 있거나 서 있어 묻지 않음 · 원래 자리로 돌아왔어요"
+        : "확인 결과: 앉아 있거나 서 있어 묻지 않음")
+      // 다시 가서 본 뒤 묻지 않고 보호자에게 알림만 보냄(목업 28번).
+      : result.fall_result === "reported" ? (result.returned === true
+        ? "확인 결과: 보호자에게 알렸어요 · 원래 자리로 돌아왔어요" : "확인 결과: 보호자에게 알렸어요")
+      : result.fall_result === "person" ? "확인 결과: 사람 · 말벗이 그 자리에 있어요"
+        : result.fall_result === "unreachable" ? "가까이 가지 못해 그 자리에서 물어봤어요" : "확인 중이에요";
+    const lines = [
+      at ? `${at} · ${outcome}` : outcome,
+      "순찰은 자동으로 다시 시작하지 않아요. 자세한 내용은 사건 기록에 있어요.",
+    ];
+    // 목업 25번: 바닥에 있지 않아 묻지 않았으면 "낙상 의심"이라는 말을 쓰지 않는다.
+    if (offFloor) return { tone: "neutral", title: "말벗이 확인하느라 순찰을 멈췄어요", lines };
+    return { tone: "warn", title: "낙상 의심을 확인하느라 순찰을 멈췄어요", lines };
   }
   return null;
 }

@@ -68,7 +68,7 @@ def test_existing_detailed_replies_use_short_recordings():
 
 def test_fixed_input_errors_and_response_constants_have_recordings():
     """Catch a new literal error response that would silently call live TTS."""
-    from malbut_agent_server import speech_dialogue
+    from malbut_agent_server import fall_check_watch, speech_dialogue
 
     pkg_root = Path(__file__).resolve().parents[1] / 'malbut_agent_server'
     sources = [
@@ -88,6 +88,8 @@ def test_fixed_input_errors_and_response_constants_have_recordings():
     for module, names in (
         (speech_dialogue, ('ERROR_RESPONSE', 'SESSION_ERROR_RESPONSE',
                            'MEMORY_CHANGED_RESPONSE', 'NAVIGATION_CHANGED_RESPONSE')),
+        (fall_check_watch, ('FALL_CHECK_START', 'FALL_CHECK_BUSY', 'FALL_CHECK_HELP',
+                            'FALL_CHECK_STOPPED', 'FALL_CHECK_RESPONSE')),
     ):
         literals.extend(getattr(module, name) for name in names)
     for text in literals:
@@ -145,6 +147,31 @@ def test_expired_confirmation_does_not_claim_that_the_map_changed():
     assert CATALOG[TEXT_IDS[text]] == text
     text = '목적지 확인 시간이 지났어요. 다시 요청해 주세요.'
     assert CATALOG[TEXT_IDS[text]] == text
+
+
+@pytest.mark.parametrize('answers,audio_id', [
+    ([], None),
+    (['잘 모르겠어요'] * 3, 'situation.unclear'),
+    (['도와주세요'], 'situation.help_needed'),
+    (['도움은 필요 없어요'], 'situation.help_not_needed'),
+    (['그냥 누워 있었어'], 'situation.resolved'),
+])
+def test_each_situation_outcome_keeps_its_exact_recorded_closing(answers, audio_id):
+    from malbut_agent_server.situation_dialogue import MockSituationProvider, SituationDialogue
+
+    dialogue = SituationDialogue(MockSituationProvider())
+    dialogue.start('fixed-closing', 'fall', '낙상 여부 확인')
+    if not answers:
+        turn = dialogue.no_response()
+    else:
+        for answer in answers:
+            turn = dialogue.answer(answer)
+    assert turn.result is not None
+    if audio_id is None:
+        assert turn.text == '' and not turn.result.help_needed
+        return
+    assert TEXT_IDS[turn.text] == audio_id
+    assert CATALOG[audio_id] == turn.text
 
 
 def test_announcer_suppresses_routine_events_and_deduplicates_results():

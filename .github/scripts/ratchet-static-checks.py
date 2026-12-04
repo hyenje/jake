@@ -31,6 +31,7 @@ MYPY_INCLUDED_PREFIXES = (
 )
 MYPY_ARCHIVE_PATHS = (
     'malbut_agent_server/malbut_agent_server',
+    'homecam_agent/homecam_detector',
     'malbut_autoslam',
 )
 _MYPY_LINE_RE = re.compile(
@@ -240,7 +241,7 @@ def _run_mypy(
         return {}
     mypy_paths = [
         str(target_root / rel)
-        for rel in ('malbut_agent_server', 'malbut_autoslam')
+        for rel in ('malbut_agent_server', 'homecam_agent/homecam_detector', 'malbut_autoslam')
         if (target_root / rel).is_dir()
     ]
     env = dict(os.environ)

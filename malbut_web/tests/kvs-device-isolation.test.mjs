@@ -166,7 +166,7 @@ test("all broker actions carry deviceId and validate the selected resource", asy
   );
   const playbackRoute = await readFile(
     new URL(
-      "../app/api/devices/[deviceId]/recording-playback/route.ts",
+      "../app/api/devices/[deviceId]/fall-incidents/[incidentId]/clips/[segmentIndex]/playback/route.ts",
       import.meta.url,
     ),
     "utf8",
@@ -223,6 +223,6 @@ test("all broker actions carry deviceId and validate the selected resource", asy
     lambda,
     /Resource:\s*streamArn/,
   );
-  assert.doesNotMatch(lambda, /allowedStreamArn|selectChannelArn\(channelMode\)|GET_IMAGES|GetImagesCommand/);
-  assert.doesNotMatch(brokerClient, /KVS_DEVICE_CHANNELS_JSON|GET_IMAGES|requestBrokerImages/);
+  assert.doesNotMatch(lambda, /allowedStreamArn|selectChannelArn\(channelMode\)/);
+  assert.doesNotMatch(brokerClient, /KVS_DEVICE_CHANNELS_JSON/);
 });

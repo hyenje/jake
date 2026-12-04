@@ -42,8 +42,9 @@ ZONE_SETTLE_S = 2.5
 # Below this the drive never really left its start (Nav2 gave up where it stood).
 STUCK_AT_START_M = 0.15
 # The reasons the web map names for a failed drive (목업 23번).
-FAILURES = ('blocked_start', 'blocked_way', 'zone_stuck', 'manual_drive',
-            'localization_lost', 'unknown')
+FAILURES = ('blocked_start', 'blocked_way', 'zone_stuck', 'manual_drive', 'fall_check',
+            'fall_check_started', 'localization_lost', 'unknown')
+_FALL_MISSIONS = ('fall_confirmation', 'fall_approach')
 _MISSION_LISTS = ('active_foreground_missions', 'active_background_missions',
                   'pending_missions', 'suspended_missions')
 
@@ -164,12 +165,16 @@ def failure_reason(request, start, system):
     result = request.get('result') if isinstance(request.get('result'), dict) else {}
     message = ' '.join(str(value) for value in (result.get('message'), request.get('message'))
                        if value)
+    if 'priority HIGH' in message:
+        return 'fall_check'
     if 'priority URGENT' in message:
         missions = {mission.get('capability_id') for key in _MISSION_LISTS
                     for mission in (system or {}).get(key) or [] if isinstance(mission, dict)}
         return 'manual_drive' if 'manual_drive' in missions else 'unknown'
     if 'preempted' in message:
-        return 'unknown'
+        running = {mission.get('capability_id') for key in _MISSION_LISTS
+                   for mission in (system or {}).get(key) or [] if isinstance(mission, dict)}
+        return 'fall_check_started' if running & set(_FALL_MISSIONS) else 'unknown'
     if request.get('state') in ('ERROR', 'REJECTED'):
         lowered = message.lower()
         return 'localization_lost' if 'pose' in lowered or 'locali' in lowered else 'unknown'

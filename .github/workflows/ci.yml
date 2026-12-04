@@ -24,6 +24,7 @@ jobs:
       ros_full: ${{ steps.modules.outputs.ros_full }}
       homecam: ${{ steps.modules.outputs.homecam }}
       agent: ${{ steps.modules.outputs.agent }}
+      fall_python: ${{ steps.modules.outputs.fall_python }}
       assets: ${{ steps.modules.outputs.assets }}
       ros_packages: ${{ steps.modules.outputs.ros_packages }}
       ros_paths: ${{ steps.modules.outputs.ros_paths }}
@@ -214,7 +215,27 @@ jobs:
         run: python -m pip install -r .github/requirements/agent-tests.txt
 
       - name: Run Agent tests without ROS
-        run: python .github/scripts/run-python-tests.py agent
+        run: >-
+          python .github/scripts/run-python-tests.py agent
+          --fall-job '${{ needs.changes.outputs.fall_python }}'
+
+  fall-python:
+    name: Fall Python tests (no ROS or Cloud)
+    runs-on: ubuntu-22.04
+    needs: changes
+    if: needs.changes.outputs.fall_python == 'true'
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: .github/requirements/*-tests.txt
+      - name: Install offline test dependencies
+        run: python -m pip install -r .github/requirements/fall-tests.txt
+      - name: Test fall processing and evaluation without providers
+        run: bash .github/scripts/test-fall-python.sh
 
   test:
     name: Test
@@ -493,4 +514,5 @@ jobs:
         working-directory: src/malbut
         run: |
           export PATH=/usr/bin:/bin
-          HOMECAM_CI_WORKSPACE="$GITHUB_WORKSPACE" bash .github/scripts/test-homecam.sh
+          HOMECAM_CI_WORKSPACE="$GITHUB_WORKSPACE" bash .github/scripts/test-homecam.sh \
+            --fall-job '${{ needs.changes.outputs.fall_python }}'

@@ -29,7 +29,8 @@ TF, Action이 없어도 먼저 켜진다. 외부 의존성은 실제 작업을 �
 | `manual.launch.py` | 수동 입력 adapter와 조이스틱 |
 | `relocalization.launch.py` | 위치 보정 Action 서버 |
 | `speech.launch.py` | STT·TTS(혼자 실행하면 Agent도) |
-| `agent.launch.py` | Agent: 음성 대화 |
+| `fall.launch.py` | 낙상 Pose·VLM 모니터·낙상 확인 이동(혼자 실행하면 낙상 규칙 Agent도) |
+| `agent.launch.py` | Agent: 낙상 규칙·대화 중 시작된 모듈에 맞는 쪽 |
 | `homecam.launch.py` | 기존 홈캠 미디어 launch, 공통 카메라 Topic 재사용 |
 | `bringup.launch.py` | 선택한 위 모듈을 함께 실행하는 통합 진입점 |
 
@@ -45,7 +46,8 @@ ros2 launch malbut_bringup patrol.launch.py
 ```
 
 통합 실행에서 `perception`, `patrol`, `autoslam`, `manual`, `relocalization`,
-`speech`는 기본 `true`다. `homecam:=auto`는 백엔드 환경이 있을 때 포함한다.
+`speech`는 기본 `true`다. `homecam:=auto`는 백엔드 환경이 있을 때,
+`fall_monitor:=auto`는 설정 파일이 있을 때 포함한다.
 모델·실행 환경·설정 파일 오류는 해당 모듈의 시작 실패로 로그에 남기며,
 다른 모듈의 실행을 막거나 정상 노드를 종료하지 않는다. 단독 launch의 잘못된
 설정은 오류로 종료한다. 프로세스 실행은 기능 준비 완료/안전한 주행을 뜻하지 않는다.
@@ -57,7 +59,10 @@ ros2 launch malbut_bringup patrol.launch.py
 기록기 실패가 기능 실행을 막지 않는 기존 동작을 유지한다.
 
 단독 실행도 모델·Python 환경·장치 접근 같은 자기 설정은 필요하다. 외부 ROS
-상대가 없는 것과 로컬 설치/설정이 잘못된 것은 구분한다. STT와 홈캠의 XFM 동시 입력도 통합 실행에서 기존
+상대가 없는 것과 로컬 설치/설정이 잘못된 것은 구분한다. 홈캠과 낙상을 각각
+실행하면서 연동하려면 `fall_manager_runtime_id`, `fall_bridge_runtime_id`,
+`fall_vlm_runtime_id` 세 값을 동일하게 지정한다. 통합 실행은 매 실행마다 같은
+ID 묶음을 자동 전달한다. STT와 홈캠의 XFM 동시 입력도 통합 실행에서 기존
 PulseAudio 공유 설정을 적용하며, 단독 실행에서는 같은 입력 공유 환경을 사용한다.
 
 | 저장 지도 | 위치 추정 | 가능한 이동 미션 |
@@ -90,6 +95,98 @@ STT의 기존 CUDA 초기화 재시도와 제한시간은 유지하되, 음성 �
 기존 `homecam_robot.launch.py`를 한 번 포함하며 토큰 파일 환경을 그대로 전달한다.
 별도 미디어 launch나 systemd 서비스를 중복 실행하지 않는다.
 전체 절차는 [실기기 클라우드 연결](../malbut_test/README_CLOUD.md)을 따른다.
+
+### Cloud VLM 자동 실행
+
+`bringup.launch.py`는 독립 `fall.launch.py`를 통해 Cloud VLM 실행기
+`malbut-fall-monitor`를 함께 시작한다. Manager는 위치 추정을 위해 먼저 시작하며,
+설정이 준비되어 있으면 VLM·Pose와 Agent의 낙상 규칙은 다른 모듈 준비를 기다리지 않고 한 번만 실행한다. 카메라는 추가로 띄우지 않고 Bringup의
+`rgb_topic`을 사용한다. 음성을 꺼도 VLM 노드는 별도로 시작할 수 있다.
+
+최신 Bringup은 `mode` 인자를 없앴다. `mode:=navigation`을 넘길 필요가 없다.
+별도 `mapping_backend.launch.py`는 VLM을 시작하지 않는다.
+
+| 설정 | 동작 |
+| --- | --- |
+| `fall_monitor:=auto` (기본) | 설정 파일이 있으면 시작. 없으면 이유를 출력하고 건너뜀 |
+| `fall_monitor:=true` | 설정 파일 필수. 없거나 잘못되면 낙상 모듈 시작 실패 |
+| `fall_monitor:=false` | VLM 노드를 띄우지 않음 |
+| `fall_config:=/절대경로/fall_runtime.json` | 사용할 설정 파일 지정 |
+
+설정 파일 기본 위치는 `/etc/malbut/fall_runtime.json`이다.
+`MALBUT_FALL_CONFIG` 환경변수로 기본 위치를 바꿀 수 있다.
+어느 경로든 파일이 있는데 값이 잘못됐으면 낙상 모듈의 오류로 보고한다.
+설정 양식은 Agent 패키지의 `config/fall_runtime.example.json`이며,
+수치는 로봇 테스트용 시작값이다. 등록된 로봇 ID와 키·저장 경로를 준비하고 실물에서 확인해야 한다.
+
+```bash
+ros2 launch malbut_bringup bringup.launch.py map:=/실제/지도.yaml fall_monitor:=true fall_config:=/etc/malbut/fall_runtime.json
+```
+
+낙상 Pose의 기본값은 `fall_pose_execution_provider:=auto`, ORT 스레드 `2`,
+spinning `false`, OpenCV 스레드 `1`이다. 추가 인자 없이 스레드 제한이 적용된다.
+실행 Python은 낙상 전용 `~/.cache/malbut_fall_pose/runtime/bin/python`이다
+(`XDG_CACHE_HOME` 지원). 실기기 `build.sh`가 이 환경에 GPU용 ONNX Runtime을 준비한다.
+OSNet/ReID 가상환경을 재사용하거나 `runtime-cuda`를 자동 선택하지 않는다. 환경변수
+`MALBUT_FALL_POSE_PYTHON` 또는 `fall_pose_python_executable` 인자를 명시하면 그 값이 우선한다.
+이미 설치된 CUDA·cuDNN·Torch는 변경하지 않는다. Bringup 실행 중에는 설치하지 않는다.
+`auto`는 모델 옆에 TensorRT 엔진(`build_pose_trt_engine.py`로 생성)이 있으면 TensorRT를,
+없으면 **해당 노드의 실행 Python**에 CUDA EP가
+있으면 CUDA를 선택하고, 없으면 CPU를 선택하면서 GPU 미사용 경고를 남긴다.
+CUDA가 설치돼 있지만 초기화에 실패하면 CPU로 조용히 바꾸지 않고 시작에 실패한다.
+GPU 실행을 필수로 하려면 `fall_pose_execution_provider:=cuda`를 사용한다.
+시작 로그의 `provider=cuda (requested=auto)` / `provider=cpu (requested=auto)`로
+실제 선택을 확인한다. `ros2 param get`의 `auto`는 GPU 활성화 증거가 아니다.
+`fall_pose_intra_op_num_threads`, `fall_pose_allow_spinning`, `fall_pose_opencv_num_threads`로
+변경할 수 있으며 재빌드 후 노드 재시작이 필요하다. 이전 실행 명령/YAML의 명시적인
+`cpu`, `0`, `true`, `0` 값은 새 기본값보다 우선하므로 함께 확인한다.
+GPU 의존성 설치와 사전 점검은
+[로봇 준비 문서](../malbut_agent_server/docs/fall/fall_robot_preparation.md#1-1-낙상용-yolo-pose-준비)를 따른다.
+소스만 갱신하고 로봇 빌드를 생략하면 기존 Python 환경은 바뀌지 않는다.
+`MALBUT_BUILD_FALL_POSE=0`으로 환경 준비를 생략할 수 있으며 실행 시 `auto` 정책은 그대로다.
+Jetson에서의 실제 처리 fps·CPU/GPU 부하는 별도 확인 대상이다.
+[PC 비교 결과와 실행 예시](../homecam_agent/docs/FALL_POSE_PERFORMANCE_20260929.md)를 참고한다.
+
+이 명령은 **VLM 노드 시작**이지 전송 동의가 아니다. 실제 영상 수집에는
+시작 시 지정한 낙상 규칙 실행 ID, 현재 VLM에 적용한 감지·카메라 허용 설정,
+낙상 규칙의 새 연결 확인 메시지가 필요하다. VLM은 KVS 저장 허용 Bool을 더 이상 받지 않는다.
+Cloud 전송에는 `cloud_consent`와 15초 안의 서버 설정 확인도 필요하다.
+Bringup은 홈캠·Agent 낙상 규칙·VLM에 같은 실행 ID 묶음을 전달하고,
+홈캠이 서버 설정을 받으면 낙상 규칙이 VLM에 적용한다. 준비 완료나 노드 시작만으로
+감지·Cloud 전송을 켜지는 않는다. 확인 대화는 낙상 규칙이 관리자에
+`fall_confirmation` 미션(`HIGH`, `BASE·SPEAKER`)을 요청해 기존 Agent Action으로 연결한다.
+낙상 확인 상태(`/malbut/falls/check/status`)는 표시용이다. 이동 요청은 기존 관리자에 전달하고
+Manifest 우선순위로 중재한다. 앱의 "처리 완료"는 상태 업로드 응답의
+`closedFallIncidents`로 와서 `/malbut/falls/incidents/closed`로 VLM 런타임에 전해진다.
+관리자는 낙상 판단이나 설정 전달을 하지 않는다. 기존 wire 필드의 `manager_runtime_id`는
+호환성을 위해 이름만 유지하며 낙상 규칙 ID를 담는다.
+
+API 키는 런타임 설정의 `cloud_key_file`에서 읽으며 launch 인자로 전달하지 않는다.
+설정 검사는 키를 읽거나 DB를 만들지 않는다. 실제 노드가 시작될 때 키와 의존성을
+확인하며, 실패하거나 실행 중 노드가 종료되면 해당 오류를 로그로 보고한다.
+다른 정상 모듈은 계속 실행한다.
+Bringup과 별도의 `malbut-fall-monitor --execute`를 동시에 실행하지 않는다.
+실물 카메라·Cloud 인증·Manager 연결을 합친 동작 검증은 별도로 필요하다.
+
+### 사건 기록·클립 자동 업로드
+
+낙상 모듈은 웹 설정이 있으면 `malbut-fall-upload`도 독립 프로세스로 한 번 시작한다.
+`fall_config`의 `journal_path`와 `device_id`를 그대로 사용하며,
+`HOMECAM_BACKEND_URL`과 `HOMECAM_DEVICE_TOKEN_FILE`을 한 쌍으로 전달한다.
+두 환경변수가 모두 없을 때만 `fall_config.key_sync`의 주소·허용 호스트·기기 토큰을 재사용한다.
+`HOMECAM_DEVICE_ID`가 지정돼 있으면 감지 설정의 ID와 일치해야 한다.
+업로드 토큰은 웹의 **기기 인증 토큰**이며 `cloud_key_file`의 VLM API 키가 아니다.
+
+- `--execute --upload-clips`로 사건 이력, 클립 구간, 사람 박스를 순서대로 전송한다.
+  영상 파일을 새로 올리는 기능은 아니며 기존 KVS 녹화는 별도로 필요하다.
+- 업로드는 ROS 노드가 아닌 CLI이므로 ROS 인자를 붙이지 않는다. Bringup 종료 시 함께 종료되고,
+  실행 후 종료되면 5초 뒤 재시작한다. 같은 DB의 중복 송신은 전용 파일 잠금으로 막는다.
+- 웹 설정이 없거나 잘못되면 업로드 미시작 경고를 남기고 감지는 계속한다.
+  기기 토큰·DB 권한 오류는 워커 로그를 확인한다. 설정을 고친 뒤 Bringup을 재시작한다.
+- 통신 오류의 재시도, 인증·계약 오류의 `blocked` 처리는 기존 정책을 유지한다.
+  `pending`은 전송 대기, `stored`는 서버 저장 확인이며 보호자 알림 수신 완료를 뜻하지 않는다.
+- 기존 대기 기록도 전송한다. 과거 `notification_requested`의 알림을 억제하거나
+  DB를 비우지 않으므로, 배포 전 밀린 알림 발송 가능성을 확인한다.
 
 로컬 검증은 모의 HTTPS 응답·임시 DB만 사용한다. 실제 로봇의 인증, 웹 목록 및 KVS 재생은
 포팅 후 확인해야 한다. 별도 수동 업로더를 중복 실행할 필요는 없다.
@@ -508,7 +605,7 @@ teleop_behavior_server(AssistedTeleop) ─cmd_vel_pre_collision→ collision_mon
   keepout 필터만 끈다. 구역에 갇힌 로봇도 원격으로 빼낼 수 있고, 실제 장애물은 local
   costmap의 라이다 장애물과 Collision Monitor가 계속 막는다. 사람이 운전하면 구역 안으로도
   들어갈 수 있다.
-- 우선순위 `URGENT`, 자원 `BASE`. 추적·목적지 이동·위치 보정(`NORMAL`),
+- 우선순위 `URGENT`, 자원 `BASE`. 낙상 확인(`HIGH`)과 추적·목적지 이동·위치 보정(`NORMAL`),
   순찰(`LOW`)을 취소한 뒤 시작하고, 수동 조작 중에는 더 낮은 우선순위 요청을 거부한다. 이 동안
   `/malbut/state`의 `control_mode`는 `MANUAL`이다. 지도 선택 여부와 무관하지만, 위치
   추정 전환 중에는 받지 않으며 조작을 계속하면 전환이 끝난 뒤 시작된다.

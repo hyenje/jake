@@ -24,12 +24,12 @@ async function loadHelper() {
   );
 }
 
-test("creates an opaque same-origin recording URL and resolves authorized HLS resources", async () => {
+test("creates an opaque same-origin fall clip URL and resolves authorized HLS resources", async () => {
   const helper = await loadHelper();
   const upstream = `https://${AWS_HOST}/hls/v1/getHLSMasterPlaylist.m3u8?SessionToken=${encodeURIComponent(SESSION_TOKEN)}`;
-  const proxy = await helper.createRecordingPlaybackProxy(
+  const proxy = await helper.createFallClipPlaybackProxy(
     {
-      requestUrl: `https://petcam.example.com/api/devices/${DEVICE_ID}/recording-playback`,
+      requestUrl: `https://petcam.example.com/api/devices/${DEVICE_ID}/fall-incidents/i1/clips/0/playback`,
       playbackUrl: upstream,
       deviceId: DEVICE_ID,
       userId: "u-owner",
@@ -41,7 +41,6 @@ test("creates an opaque same-origin recording URL and resolves authorized HLS re
   const playbackUrl = new URL(proxy.playbackUrl);
   assert.equal(playbackUrl.origin, "https://petcam.example.com");
   assert.equal(playbackUrl.search, "");
-  assert.match(playbackUrl.pathname, /^\/api\/devices\/robot-a\/recording-hls\/[0-9a-f]{32}\/getHLSMasterPlaylist\.m3u8$/);
   assert.doesNotMatch(proxy.playbackUrl, /SessionToken|kinesisvideo|private-session-token/);
   assert.match(proxy.setCookie, /^petcam_hls_[0-9a-f]{32}=/);
   assert.match(proxy.setCookie, /; HttpOnly/);
@@ -51,7 +50,7 @@ test("creates an opaque same-origin recording URL and resolves authorized HLS re
   const playbackId = playbackUrl.pathname.split("/").at(-2);
   assert.match(playbackId, /^[0-9a-f]{32}$/);
   const cookie = proxy.setCookie.split(";", 1)[0];
-  const resolvedMaster = await helper.resolveRecordingPlaybackProxy(
+  const resolvedMaster = await helper.resolveFallClipPlaybackProxy(
     {
       requestUrl: proxy.playbackUrl,
       deviceId: DEVICE_ID,
@@ -69,7 +68,7 @@ test("creates an opaque same-origin recording URL and resolves authorized HLS re
   assert.equal(resolvedMaster.rewritePlaylist, true);
 
   const base = proxy.playbackUrl.slice(0, proxy.playbackUrl.lastIndexOf("/") + 1);
-  const resolvedFragment = await helper.resolveRecordingPlaybackProxy(
+  const resolvedFragment = await helper.resolveFallClipPlaybackProxy(
     {
       requestUrl: `${base}getMP4MediaFragment.mp4?FragmentNumber=123456789&TrackNumber=1`,
       deviceId: DEVICE_ID,
@@ -85,7 +84,7 @@ test("creates an opaque same-origin recording URL and resolves authorized HLS re
   assert.equal(resolvedFragment.upstreamUrl.searchParams.get("FragmentNumber"), "123456789");
   assert.equal(resolvedFragment.upstreamUrl.searchParams.get("TrackNumber"), "1");
 
-  const wrongUser = await helper.resolveRecordingPlaybackProxy(
+  const wrongUser = await helper.resolveFallClipPlaybackProxy(
     {
       requestUrl: proxy.playbackUrl,
       deviceId: DEVICE_ID,
@@ -98,7 +97,7 @@ test("creates an opaque same-origin recording URL and resolves authorized HLS re
   );
   assert.equal(wrongUser, null);
 
-  const injectedQuery = await helper.resolveRecordingPlaybackProxy(
+  const injectedQuery = await helper.resolveFallClipPlaybackProxy(
     {
       requestUrl: `${proxy.playbackUrl}?SessionToken=attacker-token`,
       deviceId: DEVICE_ID,

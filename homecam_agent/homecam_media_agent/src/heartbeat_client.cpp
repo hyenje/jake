@@ -57,6 +57,9 @@ std::string heartbeat_to_json(const HeartbeatStatus & status)
        << "\"mediaHealthy\":" << (status.media_healthy ? "true" : "false") << ","
        << "\"p2pHealthy\":" << (status.p2p_healthy ? "true" : "false") << ","
        << "\"storageHealthy\":" << (status.storage_healthy ? "true" : "false");
+  if (status.fall_settings_report) {
+    json << ",\"fallSettingsReport\":" << status.fall_settings_report->dump();
+  }
   if (status.talk_report) {
     json << ",\"talkReport\":" << status.talk_report->dump();
   }
@@ -146,6 +149,8 @@ bool parse_desired_settings(
         desired->media_settings_revision = revision;
       }
     }
+    desired->fall.reset();
+    desired->fall_reason = "server_settings_missing";
     desired->camera_enabled =
       desired_iterator->at("cameraEnabled").get<bool>();
     desired->microphone_enabled =
@@ -168,6 +173,28 @@ bool parse_desired_settings(
       if (std::regex_match(id, uuid) && remaining > 0 && remaining <= 15000) {
         desired->talk_lease_id = id;
         desired->talk_remaining_ms = remaining.get<std::int64_t>();
+      }
+    }
+    const auto fall = root.find("fallSettings");
+    if (fall != root.end()) {
+      desired->fall_reason = "server_invalid_settings";
+      if (fall->is_object() && fall->size() == 4U &&
+        fall->contains("settingsRevision") && (*fall)["settingsRevision"].is_string() &&
+        fall->contains("enabled") && (*fall)["enabled"].is_boolean() &&
+        fall->contains("cameraEnabled") && (*fall)["cameraEnabled"].is_boolean() &&
+        fall->contains("cloudConsent") && (*fall)["cloudConsent"].is_boolean())
+      {
+        const auto text = (*fall)["settingsRevision"].get<std::string>();
+        std::uint64_t revision = 0;
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), revision);
+        if (!text.empty() && text.size() <= 20U && text[0] != '0' &&
+          parsed.ec == std::errc() && parsed.ptr == text.data() + text.size() && revision > 0 &&
+          (*fall)["cameraEnabled"].get<bool>() == *desired->camera_enabled)
+        {
+          desired->fall = FallServerSettings{revision, (*fall)["enabled"].get<bool>(),
+            (*fall)["cameraEnabled"].get<bool>(), (*fall)["cloudConsent"].get<bool>()};
+          desired->fall_reason = "none";
+        }
       }
     }
   }

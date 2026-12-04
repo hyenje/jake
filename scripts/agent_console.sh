@@ -8,6 +8,8 @@ if [ -n "${MALBUT_AGENT_CONSOLE_PYTHON:-}" ]; then
     agent_console_python=$MALBUT_AGENT_CONSOLE_PYTHON
 elif [ -x "$agent_console_root/.runtime/agent-console/venv/bin/python" ]; then
     agent_console_python="$agent_console_root/.runtime/agent-console/venv/bin/python"
+elif [ -x "$agent_console_root/.runtime/fall-voice-20260925/venv/bin/python" ]; then
+    agent_console_python="$agent_console_root/.runtime/fall-voice-20260925/venv/bin/python"
 else
     agent_console_python=python3
 fi

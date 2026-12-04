@@ -5,6 +5,8 @@ from queue import Queue
 from time import monotonic, sleep
 from uuid import uuid4
 
+import fall_voice as _fall
+
 from malbut_stt.audio import SoundDeviceRecorder
 from malbut_stt.cpp_transcription import CppWhisperTranscriber
 from malbut_stt.dialogue_pipeline import DialoguePipeline
@@ -106,6 +108,18 @@ class ConsoleAudio:
                     return state == 'finished'
         finally:
             runtime.close()
+
+    def fall(self, engine_factory):
+        """Reuse the verified fall harness and return (status, result)."""
+        demo = _fall.VoiceDemo(
+            self._prepare_input(), self.synthesizer, self._recorder, self._player,
+            self._vad.is_speech, engine_factory, emit=self.emit,
+        )
+        try:
+            demo.run()
+            return demo.status, demo.result
+        finally:
+            demo.close()
 
     def close(self):
         if self._transcriber is not None:

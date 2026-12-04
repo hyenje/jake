@@ -18,6 +18,15 @@ from malbut_agent_server.communication.dialogue_pump import (
     end_voice_turn,
     handle_mission_event,
 )
+from malbut_agent_server.communication.fall_runner import (
+    run_with_fall_rules,
+    spin_fall_rules,
+)
+from malbut_agent_server.communication.fall_window import (
+    answer_during_fall_check,
+    follow_fall_window,
+    watch_fall_check,
+)
 from malbut_agent_server.communication.node_core import (
     ADDRESSEE_SERVICE,
     END_DIALOGUE_TOPIC,
@@ -37,13 +46,18 @@ __all__ = [
     'MAX_COMMAND_BYTES',
     'MAX_PENDING_ADDRESSEE_REQUESTS',
     'RESPONSE_TOPIC',
+    'answer_during_fall_check',
     'apply_command',
     'cancel_addressee_waiters',
     'classify_addressee_request',
     'drain_dialogue',
     'drain_preparations',
     'end_voice_turn',
+    'follow_fall_window',
     'handle_mission_event',
     'read_commands',
     'resolve_addressee_result',
+    'run_with_fall_rules',
+    'spin_fall_rules',
+    'watch_fall_check',
 ]

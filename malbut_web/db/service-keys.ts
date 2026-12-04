@@ -1,15 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { decryptServiceKey, encryptServiceKey } from "../app/service-key-crypto";
+import { decryptServiceKey, encryptServiceKey } from "../app/fall-cloud-key-crypto";
 import { ensureDatabaseSchema } from "./migration-state";
 import { getPostgresPool, type SqlExecutor } from "./postgres";
 
-// OpenAI (대화·목소리) and KMA (날씨) keys the owner sets for one 말벗:
-// one row per device and service, a version that keeps increasing across
-// replace/delete, version 0 = never set (the robot keeps its own key).
+// OpenAI (대화·목소리) and KMA (날씨) keys the owner sets for one 말벗. Same rules as the
+// fall Cloud key (db/fall-ai-review.ts): one row per device and service, a version that
+// keeps increasing across replace/delete, version 0 = never set (the robot keeps its own key).
 
 export const SERVICE_NAMES = ["openai", "kma"] as const;
 export type ServiceName = (typeof SERVICE_NAMES)[number];
-export const HEALTH_SERVICES = ["openai", "kma"] as const;
+export const HEALTH_SERVICES = ["openai", "kma", "fall"] as const;
 export type HealthService = (typeof HEALTH_SERVICES)[number];
 export const HEALTH_STATES = ["ok", "missing", "invalid", "quota"] as const;
 export type HealthState = (typeof HEALTH_STATES)[number];
@@ -29,7 +29,7 @@ export type ServiceKeyView = {
 export const isServiceName = (value: unknown): value is ServiceName =>
   typeof value === "string" && (SERVICE_NAMES as readonly string[]).includes(value);
 
-/** Printable ASCII without spaces; KMA keys may be pasted URL-encoded. */
+/** Printable ASCII without spaces, like the fall key; KMA keys may be pasted URL-encoded. */
 export function isValidServiceKey(value: unknown): value is string {
   return typeof value === "string" && value.length >= 8 && value.length <= 1024 &&
     [...value].every((c) => c.charCodeAt(0) >= 33 && c.charCodeAt(0) <= 126);
@@ -177,9 +177,9 @@ export async function deleteServiceKeysForNewHousehold(db: SqlExecutor, deviceId
 
 /** The robot reports every minute; anything older says nothing about now. */
 export const HEALTH_FRESH_MS = 10 * 60_000;
-export type KeyProblem = "missing" | "invalid" | "quota";
-/** Most important first: no conversation, then no weather. */
-const PROBLEM_ORDER: readonly HealthService[] = ["openai", "kma"];
+export type KeyProblem = "missing" | "invalid" | "quota" | "payment";
+/** Most important first: no conversation, then weaker fall checks, then no weather. */
+const PROBLEM_ORDER: readonly HealthService[] = ["openai", "fall", "kma"];
 
 type KeyRow = { key_version: number; last4: string | null; updated_at: unknown; robot_key_version: number | null };
 
@@ -192,11 +192,13 @@ type KeyRow = { key_version: number; last4: string | null; updated_at: unknown; 
 export async function readKeyProblems(deviceId: string, now = new Date()): Promise<Record<HealthService, KeyProblem | null>> {
   await ensureDatabaseSchema();
   const pool = getPostgresPool();
-  const [services, health] = await Promise.all([
+  const [services, fall, health] = await Promise.all([
     pool.query(`SELECT service,key_version,last4,updated_at,robot_key_version FROM device_service_keys WHERE device_id=$1`, [deviceId]),
+    pool.query(`SELECT key_version,last4,updated_at,robot_key_version FROM fall_cloud_keys WHERE device_id=$1`, [deviceId]),
     pool.query(`SELECT service,state,code,reported_at FROM device_key_health WHERE device_id=$1`, [deviceId]),
   ]);
   const keys = new Map<string, KeyRow>(services.rows.map((row) => [row.service as string, row as KeyRow]));
+  if (fall.rows[0]) keys.set("fall", fall.rows[0] as KeyRow);
   const reports = new Map(health.rows.map((row) => [row.service as string, row]));
   const result = {} as Record<HealthService, KeyProblem | null>;
   for (const service of HEALTH_SERVICES) {
@@ -209,7 +211,10 @@ export async function readKeyProblems(deviceId: string, now = new Date()): Promi
     const aboutThisKey = version === 0 ||
       (key?.robot_key_version === version && reportedAt >= new Date(key.updated_at as string).getTime());
     const state = report?.state as HealthState | undefined;
-    result[service] = fresh && aboutThisKey && state && state !== "ok" ? state : null;
+    // Keep the existing robot/DB health states; the bounded code distinguishes billing from usage.
+    const problem = service === "fall" && state === "quota" && report?.code === "cloud_payment_required"
+      ? "payment" : state;
+    result[service] = fresh && aboutThisKey && problem && problem !== "ok" ? problem : null;
   }
   return result;
 }

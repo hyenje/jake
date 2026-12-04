@@ -104,10 +104,10 @@ def test_extension_waits_for_service_response_not_just_node_discovery(monkeypatc
     client = Mock()
     client.service_is_ready.return_value = True
     client.call_async.return_value = future
-    node.probes = {'homecam_media_agent': [client, None, False]}
+    node.probes = {'malbut_fall_pose': [client, None, False]}
     node.probe_requested = {}
-    assert node._extension_missing() == ['init:homecam_media_agent']
-    assert node._extension_missing() == ['init:homecam_media_agent']
+    assert node._extension_missing() == ['init:malbut_fall_pose']
+    assert node._extension_missing() == ['init:malbut_fall_pose']
     client.call_async.assert_called_once()
     future.set_result(SimpleNamespace(values=[]))
     assert node._extension_missing() == []

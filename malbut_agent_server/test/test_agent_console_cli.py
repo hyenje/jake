@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import textwrap
+from types import SimpleNamespace
 
 import pytest
 
@@ -50,7 +51,7 @@ def test_startup_failure_closes_core(tmp_path, monkeypatch, error):
         raise error()
 
     monkeypatch.setattr(console.ConsoleCore, 'close', close)
-    monkeypatch.setattr(console.ConsoleCore, 'stories', fail)
+    monkeypatch.setattr(console, 'build_situation_factory', fail)
     monkeypatch.setattr(sys, 'argv', [
         'console.py', '--provider', 'mock', '--no-tts',
         '--database', str(tmp_path / 'agent.sqlite3'),
@@ -58,6 +59,36 @@ def test_startup_failure_closes_core(tmp_path, monkeypatch, error):
     with pytest.raises(error):
         console.main()
     assert len(closed) == 1
+
+
+@pytest.mark.parametrize('arguments,commands,enabled', [
+    (['--no-tts'], ['/fall', '/quit'], False),
+    ([], ['/tts off', '/fall', '/quit'], False),
+    (['--no-tts'], ['/tts on', '/fall', '/quit'], True),
+])
+def test_fall_respects_voice_output_setting(tmp_path, monkeypatch, capsys,
+                                           arguments, commands, enabled):
+    import console
+
+    called = []
+    closed = []
+    answers = iter(commands)
+    monkeypatch.setattr(console, 'OpenAISynthesizer',
+                        lambda **_kwargs: SimpleNamespace(load=lambda: None))
+    monkeypatch.setattr(console, 'ConsoleAudio', lambda *_args, **_kwargs: SimpleNamespace(
+        fall=lambda *_: (called.append(True), ('succeeded', None))[1],
+        close=lambda: closed.append(True),
+    ))
+    monkeypatch.setattr('builtins.input', lambda _prompt: next(answers))
+    monkeypatch.setattr(sys, 'argv', [
+        'console.py', '--provider', 'mock', '--database', str(tmp_path / 'agent.sqlite3'),
+        *arguments,
+    ])
+    assert console.main() == 0
+    assert called == ([True] if enabled else [])
+    assert closed == ([True] if enabled else [])
+    if not enabled:
+        assert '음성 출력이 꺼져' in capsys.readouterr().out
 
 
 def test_no_tts_does_not_construct_audio_or_synthesizer(tmp_path, monkeypatch):
@@ -84,12 +115,12 @@ def test_terminal_modes_and_persistence(tmp_path):
         '우리 강아지 이름은 초코야. 기억해줘', '네', '/memory',
         '초기 설정 말투=친근한 반말, 호칭=현재', '/settings', '/new',
         '우리 강아지 이름이 뭐야?', '/tool navigate {"location":"거실"}',
-        '/tool get_weather', '/tools',
+        '/tool get_weather', '/tools', '/fall text', '그냥 누워 있는 거야',
         '/robot', '거실로 가줘', '네', '/back', '/status', '/quit', '',
     ]), capture_output=True, text=True, timeout=30)
     assert first.returncode == 0, first.stderr
     assert '처리 실패' not in first.stdout, first.stdout
-    for expected in ('초코', '현재', 'nav2_goal_published',
+    for expected in ('초코', '현재', 'nav2_goal_published', 'resolved',
                      'confirmation_approved', 'physical_authorized', 'unavailable'):
         assert expected in first.stdout, expected
     second = subprocess.run(command, input='/memory\n/quit\n', capture_output=True,
@@ -110,7 +141,7 @@ def test_mock_no_tts_in_clean_process_without_voice_dependencies_or_assets(tmp_p
         import sys
 
         blocked = {'numpy', 'openai', 'sounddevice', 'webrtcvad',
-                   'console_audio', 'malbut_stt', 'malbut_tts'}
+                   'console_audio', 'fall_voice', 'malbut_stt', 'malbut_tts'}
         attempted = []
 
         class NoVoiceImports(importlib.abc.MetaPathFinder):
@@ -142,11 +173,12 @@ def test_mock_no_tts_in_clean_process_without_voice_dependencies_or_assets(tmp_p
     result = subprocess.run(
         [sys.executable, '-I', '-B', '-c', bootstrap, str(CONSOLE_SCRIPT), str(database),
          str(missing_model), str(missing_library)],
-        input='안녕\n/status\n/quit\n',
+        input='안녕\n/status\n/fall text\n그냥 누워 있는 거야\n/quit\n',
         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert '처리 실패' not in result.stdout, result.stdout
     assert 'portable-console-import-check: passed' in result.stdout
+    assert 'resolved' in result.stdout
     assert database.is_file()
     assert json.loads(database.with_suffix('.status.json').read_text())['state'] == 'closed'

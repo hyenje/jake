@@ -167,6 +167,7 @@ add_library(homecam_media_core
   src/pipeline_builder.cpp
   src/http_runtime.cpp
   src/heartbeat_client.cpp
+  src/fall_settings_bridge.cpp
   src/session_client.cpp
   src/rotating_credentials.cpp
   src/kvs_transport.cpp
@@ -187,6 +188,7 @@ if(KVS_WEBRTC_SAMPLE_INCLUDE_DIR)
       "${KVS_WEBRTC_SAMPLE_INCLUDE_DIR}"
       "${KVS_WEBRTC_DEPENDENCY_INCLUDE_DIR}")
 endif()
+ament_target_dependencies(homecam_media_core rclcpp malbut_interfaces)
 
 add_executable(homecam_media_agent_node src/media_agent_node.cpp)
 target_link_libraries(
@@ -246,8 +248,13 @@ if(BUILD_TESTING)
   endif()
   ament_add_gtest(test_session_client test/test_session_client.cpp)
   target_link_libraries(test_session_client homecam_media_core)
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test/test_fall_settings_bridge.cpp")
+    ament_add_gtest(test_fall_settings_bridge test/test_fall_settings_bridge.cpp)
+    target_link_libraries(test_fall_settings_bridge homecam_media_core)
+  endif()
 endif()
 
 ament_export_include_directories(include)
 ament_export_libraries(homecam_media_core)
+ament_export_dependencies(rclcpp malbut_interfaces)
 ament_package()

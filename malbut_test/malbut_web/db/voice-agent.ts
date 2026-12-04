@@ -5,6 +5,7 @@ import { parseVoiceRequest, requiresVoiceDelegation, type VoiceHistory, type Voi
   type VoiceRequest } from "../app/voice-agent-contract";
 import type { DeviceIdentity } from "./homecam";
 import { applyReceipt } from "./media-settings";
+import { OFF_FLOOR_HIDDEN_SQL } from "./fall-review";
 
 async function requireSchema() {
   const result = await getPostgresPool().query(
@@ -134,11 +135,16 @@ async function execute(client: PoolClient, deviceId: string, request: VoiceReque
   if (request.operation === "homecam_status") {
     await client.query("INSERT INTO device_state(device_id) VALUES($1) ON CONFLICT DO NOTHING", [deviceId]);
     const row = (await client.query(`SELECT camera_enabled=1 AS "cameraEnabled",microphone_enabled=1 AS "microphoneEnabled",
-      monitoring_enabled=1 AS "monitoringEnabled",
-      media_settings_revision::text AS "mediaSettingsRevision",
+      monitoring_enabled=1 AS "monitoringEnabled",fall_enabled AS "fallEnabled",fall_cloud_consent AS "cloudConsent",
+      fall_settings_revision::text AS "settingsRevision",media_settings_revision::text AS "mediaSettingsRevision",
+      EXTRACT(EPOCH FROM clock_timestamp()-fall_settings_saved_at)::float8 AS "fallSavedAgeS",
       EXTRACT(EPOCH FROM clock_timestamp()-media_settings_saved_at)::float8 AS "mediaSavedAgeS",last_seen_at AS "lastSeenAt",
       p2p_healthy=1 AS "p2pHealthy",storage_healthy=1 AS "storageHealthy",detector_healthy=1 AS "detectorHealthy"
       FROM device_state WHERE device_id=$1`, [deviceId])).rows[0];
+    const reports = await client.query(`SELECT payload_json,received_at AS "receivedAt",
+      first_report_age_s+GREATEST(0,EXTRACT(EPOCH FROM clock_timestamp()-received_at))::float8 AS "reportAgeS"
+      FROM fall_settings_reports WHERE device_id=$1 AND requested_revision=$2::numeric
+      ORDER BY received_at DESC LIMIT 5`, [deviceId, row.settingsRevision]);
     const media = await client.query(`SELECT payload_json,received_at AS "receivedAt",
       report_age_s+GREATEST(0,EXTRACT(EPOCH FROM clock_timestamp()-received_at))::float8 AS "reportAgeS"
       FROM device_media_settings_reports WHERE device_id=$1 AND requested_revision=$2::numeric
@@ -146,7 +152,8 @@ async function execute(client: PoolClient, deviceId: string, request: VoiceReque
     const unpack = ({ payload_json, ...report }: { payload_json: string }) => ({ ...JSON.parse(payload_json), ...report });
     return { ...row, runtimeVerified: false,
       mediaApplyReceipt: applyReceipt(media.rows[0] ? unpack(media.rows[0]) : undefined, row.mediaSavedAgeS),
-      href };
+      fallApplyReceipt: applyReceipt(reports.rows[0] ? unpack(reports.rows[0]) : undefined, row.fallSavedAgeS),
+      reports: reports.rows.map(unpack), href };
   }
   if (request.operation === "homecam_events") {
     const rows = await client.query(`SELECT id,event_type AS "eventType",confidence,occurred_at AS "occurredAt",
@@ -163,22 +170,29 @@ async function execute(client: PoolClient, deviceId: string, request: VoiceReque
       ORDER BY r.started_at DESC,r.session_id DESC LIMIT $2`, [deviceId, limit]);
     return { recordings: rows.rows.map((row) => ({ ...row, href: referenceLink(deviceId, "recording", row.id) })), href };
   }
+  if (request.operation === "homecam_falls") {
+    const rows = await client.query(`SELECT incident_id AS id,state,assessment,answer,fall_seen AS "fallSeen",
+      occurred_at AS "occurredAt",updated_at AS "updatedAt" FROM fall_incidents i WHERE device_id=$1
+      AND NOT ${OFF_FLOOR_HIDDEN_SQL} ORDER BY updated_at DESC,incident_id DESC LIMIT $2`, [deviceId, limit]);
+    return { incidents: rows.rows.map((row) => ({ ...row, href: referenceLink(deviceId, "fall", row.id) })), href };
+  }
   if (args.kind === "map") {
     const map = (await client.query("SELECT revision FROM robot_maps WHERE device_id=$1 AND map_id=$2", [deviceId, args.referenceId])).rows[0];
     if (!map) throw new Error("VOICE_REFERENCE_NOT_FOUND");
     return { resultId: request.requestId, ...args, href,
       referenceHref: `/api/devices/${encodeURIComponent(deviceId)}/robot/map?revision=${encodeURIComponent(map.revision)}` };
   }
-  if (["event", "recording"].includes(String(args.kind))) {
+  if (["event", "recording", "fall"].includes(String(args.kind))) {
     const queries: Record<string, string> = {
       event: "SELECT 1 FROM homecam_events WHERE device_id=$1 AND id=$2",
       recording: "SELECT 1 FROM recording_sessions r JOIN stream_sessions s ON s.id=r.session_id WHERE s.device_id=$1 AND r.session_id=$2",
+      fall: "SELECT 1 FROM fall_incidents WHERE device_id=$1 AND incident_id=$2",
     };
     if (!(await client.query(queries[String(args.kind)], [deviceId, args.referenceId])).rowCount) throw new Error("VOICE_REFERENCE_NOT_FOUND");
   }
   return { resultId: request.requestId, ...args, href,
-    ...(args.kind === "recording" ? {
-      referenceHref: referenceLink(deviceId, "recording", String(args.referenceId)) } : {}),
+    ...(["recording", "fall"].includes(String(args.kind)) ? {
+      referenceHref: referenceLink(deviceId, String(args.kind), String(args.referenceId)) } : {}),
     ...(args.kind === "homecam" ? { referenceHref: `/?device=${encodeURIComponent(deviceId)}&view=settings` } : {}),
     ...(args.kind === "event" ? { referenceHref: referenceLink(deviceId, "event", String(args.referenceId)) } : {}) };
 }
@@ -192,13 +206,13 @@ async function saveSettings(client: PoolClient, deviceId: string, args: Record<s
   if (args.monitoringEnabled === true && !camera) throw new Error("CAMERA_DISABLED");
   const mediaChange = args.cameraEnabled !== undefined || args.monitoringEnabled !== undefined;
   const row = (await client.query(`UPDATE device_state SET camera_enabled=$2,microphone_enabled=$3,
-    monitoring_enabled=$4,monitoring_preferred=$7,updated_at=clock_timestamp(),
-    media_healthy=CASE WHEN $5 THEN 0 ELSE media_healthy END,
-    storage_healthy=CASE WHEN $5 THEN 0 ELSE storage_healthy END,
-    p2p_healthy=CASE WHEN $6 THEN 0 ELSE p2p_healthy END
-    WHERE device_id=$1 RETURNING media_settings_revision::text AS "mediaRevision"`,
+    monitoring_enabled=$4,monitoring_preferred=$8,fall_enabled=$5,updated_at=clock_timestamp(),
+    media_healthy=CASE WHEN $6 THEN 0 ELSE media_healthy END,
+    storage_healthy=CASE WHEN $6 THEN 0 ELSE storage_healthy END,
+    p2p_healthy=CASE WHEN $7 THEN 0 ELSE p2p_healthy END
+    WHERE device_id=$1 RETURNING fall_settings_revision::text AS revision,media_settings_revision::text AS "mediaRevision"`,
   [deviceId, Number(camera), Number(args.microphoneEnabled ?? old.microphone_enabled === 1),
-    Number(camera && monitoring), mediaChange, args.cameraEnabled !== undefined,
+    Number(camera && monitoring), args.fallEnabled ?? old.fall_enabled, mediaChange, args.cameraEnabled !== undefined,
     Number(monitoring)])).rows[0];
   // End the same media leases as the existing owner settings endpoint, in the
   // transaction holding the delegation lock. No viewer URL or AWS secret leaves it.
@@ -214,8 +228,9 @@ async function saveSettings(client: PoolClient, deviceId: string, args: Record<s
       media_healthy=CASE WHEN $3::text IS NOT NULL THEN storage_healthy WHEN $2::text IS NOT NULL THEN p2p_healthy ELSE 0 END
       WHERE device_id=$1`, [deviceId, p2p, storage, storage ?? p2p, storage ? "storage" : p2p ? "p2p" : "idle"]);
   }
-  return { saved: true, savedRevision: row.mediaRevision, mediaSettingsRevision: row.mediaRevision,
+  return { saved: true, savedRevision: row.revision, mediaSettingsRevision: row.mediaRevision,
     receiptState: "waiting", runtimeVerified: false,
     desiredState: { cameraEnabled: camera, monitoringEnabled: !!camera && !!monitoring,
-      microphoneEnabled: args.microphoneEnabled ?? old.microphone_enabled === 1 } };
+      microphoneEnabled: args.microphoneEnabled ?? old.microphone_enabled === 1,
+      fallEnabled: args.fallEnabled ?? old.fall_enabled } };
 }

@@ -7,6 +7,11 @@ import {
 } from "../../../../db/homecam";
 import { noStore } from "../../../api-response";
 import { dispatchHomecamEventPush } from "../../../push-broker";
+import { deliverPendingFallNotice, deliverPendingFallPush } from "../../../fall-event-push";
+import { scheduleFallReminders } from "../../../../db/fall-review";
+import { recoverFallAiJobs } from "../../../../db/fall-ai-review";
+import { purgeExpiredFallPeople } from "../../../../db/fall-people";
+import { startFallAiJob } from "../../../fall-ai-review-worker";
 
 export const dynamic = "force-dynamic";
 
@@ -69,12 +74,56 @@ export async function POST(request: Request) {
   );
   const delivered = outcomes.filter(Boolean).length;
   const pending = outcomes.length - delivered;
+  const fallPushes = [];
+  for (let index = 0; index < 2; index += 1) {
+    try {
+      const result = await deliverPendingFallPush();
+      fallPushes.push(result);
+      if (!result.processed) break;
+    } catch {
+      fallPushes.push({ processed: false, accepted: false, reason: "fall_worker_unavailable" });
+      break;
+    }
+  }
+  // [재발신]: create due reminders, then deliver them (and any reopen notice).
+  let fallReminders: unknown = { created: 0 };
+  try { fallReminders = await scheduleFallReminders(); }
+  catch { fallReminders = { created: 0, reason: "fall_reminders_unavailable" }; }
+  const fallNotices = [];
+  for (let index = 0; index < 5; index += 1) {
+    try {
+      const result = await deliverPendingFallNotice();
+      fallNotices.push(result);
+      if (!result.processed) break;
+    } catch {
+      fallNotices.push({ processed: false, accepted: false, reason: "fall_notice_worker_unavailable" });
+      break;
+    }
+  }
+  // User-requested AI reviews take up to ~30 s each, longer than this
+  // request may run: start one in the background and return.
+  let fallAiJobs: unknown;
+  try {
+    await recoverFallAiJobs();
+    fallAiJobs = { started: startFallAiJob() };
+  } catch {
+    fallAiJobs = { started: false, reason: "fall_ai_worker_unavailable" };
+  }
+  // 사람 표시 boxes go with the video they were drawn on.
+  let fallPeople: unknown;
+  try { fallPeople = { purged: await purgeExpiredFallPeople() }; }
+  catch { fallPeople = { purged: 0, reason: "fall_people_cleanup_unavailable" }; }
   return noStore(
     {
       retentionCleanup: true,
       processedDevices: deviceIds.length,
       delivered,
       pending,
+      fallPushes,
+      fallReminders,
+      fallNotices,
+      fallAiJobs,
+      fallPeople,
     },
     200,
   );

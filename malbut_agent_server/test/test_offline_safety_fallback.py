@@ -12,6 +12,7 @@ import pytest
 from malbut_agent_server.config import Settings
 from malbut_agent_server.conversation import SQLiteConversationStore
 from malbut_agent_server.conversation_progress import SERVICE_UNAVAILABLE_NOTICE
+from malbut_agent_server.fall_check_watch import FALL_CHECK_RESPONSE
 from malbut_agent_server.http_server import make_server
 from malbut_agent_server.memory import SQLiteMemoryStore
 from malbut_agent_server.offline_fallback import (
@@ -396,13 +397,15 @@ def test_openai_adapter_honors_offline_stop_timeout_cap():
         memory_store.close()
 
 
-def test_end_to_end_offline_speech_worker_stop_navigation_and_confirm(tmp_path):
+def test_end_to_end_offline_speech_worker_stop_navigation_confirm_and_fall_lock(tmp_path):
     """DialogueWorker executes cancel and registered navigation offline while honoring guards."""
     db_path = str(tmp_path / 'offline_dialogue.sqlite3')
     manager = _FakeManager()
+    fall_locked = [False]
     missions = SpeechMissions(
         manager,
         navigation_targets=_FakeNavigationTargets(('거실', '주방', '충전소')),
+        move_refusal=lambda: FALL_CHECK_RESPONSE if fall_locked[0] else None,
     )
     missions.observe_localization({'mode': 'LOCALIZATION', 'map': '/tmp/home.yaml'})
 
@@ -452,6 +455,28 @@ def test_end_to_end_offline_speech_worker_stop_navigation_and_confirm(tmp_path):
         assert worker.submit('u4', '응')
         reply4 = _wait_reply(worker)
         assert worker.publish_reply(reply4, lambda text: (spoken.append(text), True)[1]) is not None
+        assert len(manager.submitted) == 2
+
+        # 4) Fall check lock STILL blocks offline navigation (zero safety bypass!).
+        #    When fall check turns active between prepare and dispatch, SpeechMissions
+        #    refuses with FALL_CHECK_RESPONSE; when already active at submit, DialogueWorker
+        #    blocks before Manager dispatch. Either way, Manager never receives a Goal.
+        fall_locked[0] = True
+        assert worker.submit('u5', '거실로 가줘')
+        reply5 = _wait_reply(worker)
+        spoken_fall = []
+        assert worker.publish_reply(reply5, lambda text: (spoken_fall.append(text), True)[1]) is not None
+        assert len(manager.submitted) == 2
+
+        fall_locked[0] = False
+        assert worker.submit('u6', '거실로 가줘')
+        reply6 = _wait_reply(worker)
+        fall_locked[0] = True
+        spoken_fall_dispatch = []
+        assert worker.publish_reply(
+            reply6, lambda text: (spoken_fall_dispatch.append(text), True)[1]
+        ) is not None
+        assert spoken_fall_dispatch == [FALL_CHECK_RESPONSE]
         assert len(manager.submitted) == 2
     finally:
         worker.close()

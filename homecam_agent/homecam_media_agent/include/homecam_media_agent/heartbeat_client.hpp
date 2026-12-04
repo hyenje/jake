@@ -24,8 +24,17 @@ struct HeartbeatStatus
   std::string source_profile{"unknown"};
   std::string image_topic;
   std::uint64_t frames_received{0};
+  std::optional<nlohmann::json> fall_settings_report;
   std::optional<nlohmann::json> talk_report;
   std::optional<nlohmann::json> media_settings_report;
+};
+
+struct FallServerSettings
+{
+  std::uint64_t revision{0};
+  bool enabled{false};
+  bool camera_enabled{false};
+  bool cloud_consent{false};
 };
 
 struct DesiredDeviceSettings
@@ -34,6 +43,8 @@ struct DesiredDeviceSettings
   std::optional<bool> camera_enabled;
   std::optional<bool> microphone_enabled;
   std::optional<bool> monitoring_enabled;
+  std::optional<FallServerSettings> fall;
+  std::string fall_reason{"server_settings_missing"};
   std::string talk_lease_id;
   std::int64_t talk_remaining_ms{0};
 };

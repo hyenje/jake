@@ -23,7 +23,7 @@ flowchart TB
     R["robot.launch.py"]
     F["tracking · patrol · autoslam<br/>manual · relocalization"]
     S["speech.launch.py"]
-    C["homecam.launch.py"]
+    C["fall · homecam"]
     H["제조사 하드웨어 launch"]
     N["nav2_container"]
     M["시스템 관리자"]
@@ -54,7 +54,8 @@ flowchart TB
 | [manual](launch/manual.launch.py) | 수동 입력 adapter·제조사 조이스틱 | `/cmd_vel_teleop`, 관리자, AssistedTeleop |
 | [relocalization](launch/relocalization.launch.py) | 위치 보정 Action 서버 | AMCL, LiDAR·지도, Nav2 Spin |
 | [speech](launch/speech.launch.py) | STT·TTS, 날씨·키 동기화(혼자 실행하면 Agent도) | 마이크·스피커, 대화 Topic·Action, 관리자 |
-| [agent](launch/agent.launch.py) | Agent: 대화(음성이 시작됐을 때) | 음성 모듈 결과, 관리자 |
+| [fall](launch/fall.launch.py) | Pose·Cloud VLM·낙상 확인 이동, 사건 업로더(혼자 실행하면 낙상 규칙 Agent도) | 공통 영상, 감지 설정·동의, 관리자, 클라우드 |
+| [agent](launch/agent.launch.py) | Agent: 낙상 규칙(낙상이 시작됐을 때)·대화(음성이 시작됐을 때) | 낙상·음성 모듈 결과, 관리자 |
 | [homecam](launch/homecam.launch.py) | 홈캠 미디어 에이전트 | 공통 영상·음성, KVS, 클라우드 |
 | [cloud](launch/cloud.launch.py) | 웹 명령·상태 브리지 | 기기 인증, 웹 API, 소유한 Bringup |
 
@@ -71,7 +72,7 @@ flowchart TB
   `component_container_isolated` 프로세스에 구성됩니다.
 
 통합 실행은 인식·순찰·AutoSLAM·수동 입력·위치 보정·음성을 기본 포함합니다.
-홈캠은 백엔드 환경이 있을 때 `auto`로 포함됩니다.
+홈캠은 백엔드 환경이, 낙상은 실행 설정 파일이 있을 때 `auto`로 포함됩니다.
 모듈 선택과 인자 기본값은 [launch_support.py](malbut_bringup/launch_support.py)에 있습니다.
 
 ## 웹과 실행 소유권
@@ -156,7 +157,7 @@ stateDiagram-v2
 - 순찰의 RGB·costmap·TF 연결은 유지해 실행 중 구독 해제에 따른 executor 오류를 방지합니다.
   최신 영상·costmap이 준비된 후 Goal을 전달하며, 완료·취소 후 영상·스캔 버퍼를 비웁니다.
   부분 갱신을 이어받는 최신 costmap 한 개와 TF는 유지합니다.
-  일반 카메라 영상 경로는 이 전환과 무관합니다.
+  일반 카메라 영상·별도 낙상 Pose/VLM 경로는 이 전환과 무관합니다.
 - 같은 미션 목록의 반복 수신은 전환을 반복하지 않습니다.
   새 준비 요청은 Nav2 관리자의 활성 표시와 각 노드의 lifecycle 상태를 함께 확인합니다.
   초기화·TF 갱신용 타이머는 유지하되 정상 유휴에서는 lifecycle 조회를 반복하지 않습니다.
@@ -239,9 +240,9 @@ SLAM 파라미터는 [slam_toolbox.yaml](config/slam_toolbox.yaml)에 있습니�
 Depth costmap 제외 근거는 [영상·점군 운영 안내](README_OPERATIONS.md#depth-costmap을-쓰지-않는-이유),
 주행 설정 세부사항은 [주행 운영 안내](README_OPERATIONS.md#주행-설정장애물-입력)에 보존했습니다.
 
-## 영상·음성 연결
+## 영상·음성·낙상 연결
 
-카메라는 공통 하드웨어가 한 번 실행하고, 추적·순찰·홈캠이 같은 Topic을 구독합니다.
+카메라는 공통 하드웨어가 한 번 실행하고, 추적·낙상·홈캠이 같은 Topic을 구독합니다.
 STT와 홈캠이 XFM 마이크 0번을 함께 쓰는 통합 구성에서는 PulseAudio 입력 공유를 적용합니다.
 
 | 설정 | 적용 범위 | 목적 |
@@ -249,9 +250,18 @@ STT와 홈캠이 XFM 마이크 0번을 함께 쓰는 통합 구성에서는 Puls
 | [카메라 DDS XML](config/fastdds_camera.xml) | Bringup이 시작하는 제조사 하드웨어 그룹 | SHM 8 MiB, UDPv4 유지 |
 | [Nav2 DDS XML](config/fastdds_nav2.xml) | `nav2_container` 프로세스 | `send_buffers.dynamic=true` |
 | [마이크 입력 공유](malbut_bringup/speech_audio.py) | STT·홈캠 | 같은 입력을 두 소비자에게 전달 |
+| 낙상 전용 Python | Pose 노드 | 준비된 ONNX Runtime에서 `auto`로 CUDA 우선 선택 |
+| 낙상 실행 ID 묶음 | 홈캠·Agent 낙상 규칙·VLM·Pose | 같은 실행 회차의 설정·상태 연결 |
 
 DDS 설정은 위 범위에만 적용하며 다른 모듈의 QoS·발행 주기를 함께 바꾸지 않습니다.
 외부에서 이미 실행한 카메라에는 Bringup의 환경 설정이 적용되지 않습니다.
+
+낙상 노드 실행과 감지·클라우드 전송 허용은 별개입니다.
+실제 감지는 카메라·감지 설정·낙상 규칙 연결을, 클라우드 분석은 전송 동의도 확인합니다.
+사건 업로더는 별도 CLI 프로세스로 로컬 기록과 클립 메타데이터를 전송하며,
+KVS 영상 녹화 자체를 대신하지 않습니다.
+설정 연결은 [fall_setup.py](malbut_bringup/fall_setup.py), 전체 조건은
+[낙상 운영 안내](README_OPERATIONS.md#cloud-vlm-자동-실행)에 있습니다.
 
 사람 인식 원본은 OSNet 백엔드를 지원합니다.
 다만 현재 **실기기 적용본은 외형 특징 계산을 생략하고 박스·이동 기반 ID 추적을 유지**합니다.

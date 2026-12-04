@@ -171,6 +171,35 @@ def test_manager_absent_does_not_reach_actuators():
         graph.close()
 
 
+def test_external_fall_status_cannot_interrupt_the_laboratory():
+    from rclpy.node import Node
+    from std_msgs.msg import String
+
+    graph = VoiceLabGraph(lambda event: None, 197)
+    external = None
+    try:
+        graph.start()
+        external = Node('external_fall_fixture', use_global_arguments=False)
+        status = external.create_publisher(String, '/malbut/falls/check/status', 10)
+        local = graph.agent.create_publisher(String, '/malbut/falls/check/status', 10)
+        until(graph, lambda: local.get_subscription_count() > 0)
+        assert local.topic_name == graph.namespace + '/falls/check/status'
+        assert status.topic_name == '/malbut/falls/check/status'
+        message = String(data=json.dumps({'active': True, 'phase': 'approach'}))
+        status.publish(message)
+        uid = graph.send('순찰해줘')
+        assert graph.wait_reply(uid)['text'] == '네, 순찰을 시작하겠습니다.'
+        until(graph, lambda: len(graph.goals) == 1)
+        assert not graph.agent._fall_check.active()
+        # A status deliberately published inside this lab still has an effect.
+        local.publish(message)
+        until(graph, graph.agent._fall_check.active)
+    finally:
+        if external is not None:
+            external.destroy_node()
+        graph.close()
+
+
 def test_default_provider_ignores_live_environment(monkeypatch):
     monkeypatch.setenv('MALBUT_AGENT_PROVIDER', 'openai')
     monkeypatch.setenv('OPENAI_API_KEY', 'unused-test-environment-key')

@@ -21,6 +21,8 @@ async def classify_addressee_request(
     response.decision = response_cls.UNKNOWN
     if node._closing or not node.context.ok():
         return response
+    if node.situation is not None and node.situation.active:
+        return response
     if node._addressee_callbacks >= max_pending:
         return response
     try:

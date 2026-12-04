@@ -3,6 +3,7 @@
 import copy
 from dataclasses import replace
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -90,7 +91,9 @@ def test_retry_rechecks_permission_and_age_without_recapturing(change):
     if change == 'expire':
         now[0] += 2.1
     else:
-        scene.observe_camera_enabled(False)
+        scene.observe_settings(SimpleNamespace(
+            check_state='confirmed', server_checked_at=now[0],
+            camera_enabled=False, cloud_consent=True))
     second = provider.build_payload(copy.deepcopy(request), [], [], [])
     assert isinstance(second['input'], str)
     assert image_context(second)['image']['reason'] == 'stale_or_permission_changed'
@@ -98,8 +101,10 @@ def test_retry_rechecks_permission_and_age_without_recapturing(change):
 
 
 def test_revocation_during_memory_work_prevents_encoding():
-    _, scene, _, pending = scene_fixture()
-    scene.observe_camera_enabled(False)
+    now, scene, _, pending = scene_fixture()
+    scene.observe_settings(SimpleNamespace(
+        check_state='confirmed', server_checked_at=now[0],
+        camera_enabled=True, cloud_consent=False))
     payload = OpenAIResponsesProvider('offline-key', 'offline').build_payload(
         make_request(pending), [], [], [])
     assert isinstance(payload['input'], str)
@@ -153,7 +158,9 @@ def test_slow_payload_preparation_cannot_send_expired_or_revoked_image(change):
         if change == 'expire':
             now[0] += 3
         else:
-            scene.observe_camera_enabled(False)
+            scene.observe_settings(SimpleNamespace(
+                check_state='confirmed', server_checked_at=now[0],
+                camera_enabled=False, cloud_consent=True))
         return 100
 
     provider = OpenAIResponsesProvider('offline', 'offline', semantic_context=True, token_counter=counter)

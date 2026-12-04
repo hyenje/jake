@@ -1,7 +1,7 @@
 """One local terminal for the current Agent, real speech and explicit robot simulations."""
 
 import argparse
-from dataclasses import replace
+from dataclasses import asdict, replace
 import json
 import os
 from pathlib import Path
@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 import traceback
+from uuid import uuid4
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -16,6 +17,7 @@ for package in ('malbut_agent_server', 'malbut_stt', 'malbut_tts'):
     sys.path.insert(0, str(ROOT / package))
 
 from malbut_agent_server.config import Settings, load_env_file
+from malbut_agent_server.ros_situation import build_situation_factory
 from console_core import ConsoleCore
 from console_robot import RobotProbe
 
@@ -35,6 +37,8 @@ def ConsoleAudio(*args, **kwargs):
 HELP = '''
 문장 입력       실제 Agent와 대화 · 기억 · 설정 변경
 Enter / /voice  마이크로 한 번 말하기 → 같은 대화로 답변
+/fall           낙상 확인 음성 체험
+/fall text      낙상 확인 텍스트 체험 (/silence로 무응답 입력)
 /robot          이동 제안 · 목적지 확인 · 승인/취소 체험 [모의 로봇]
 /tools          도구별 연결 상태와 입력 형식
 /tool 이름 JSON 도구 직접 시험 [날씨 조회·지역 설정 / 로봇 모의 실행]
@@ -50,7 +54,7 @@ Enter / /voice  마이크로 한 번 말하기 → 같은 대화로 답변
 /status         현재 대화 · DB · 실행 환경
 /last           마지막 처리의 상세 결과
 /new            새 대화 (장기기억은 유지)
-/tts on|off     음성 출력 켜기/끄기
+/tts on|off     음성 출력 켜기/끄기 (낙상 음성 체험 포함)
 /checks         모의 입력·오류·기억·음성 연결 자동검사
 /help           이 안내
 /quit           종료
@@ -96,6 +100,23 @@ def show_story_data(value):
             print(('나' if role == 'user' else '말벗') + ': ' + source.get('text', ''), flush=True)
 
 
+def text_fall(engine_factory):
+    engine = engine_factory()
+    turn = engine.start(uuid4().hex, 'fall', '거실 바닥에 사람이 누워 있어 낙상이 의심됩니다.')
+    print('낙상 확인 텍스트 체험: /silence 무응답 입력 · /back 돌아가기')
+    while True:
+        print(f'\n🤖 {turn.text}', flush=True)
+        if turn.result is not None:
+            show(asdict(turn.result))
+            return asdict(turn.result)
+        answer = input('답변 > ').strip()
+        if answer in ('/back', '/cancel', '/quit'):
+            return {'status': 'canceled'}
+        if not answer:
+            continue
+        turn = engine.no_response() if answer == '/silence' else engine.answer(answer)
+
+
 def robot_console(settings):
     print('\n[모의 로봇] 이동 제안과 승인/취소 논리를 시험합니다. 실제 주행은 없습니다.')
     print('모의 장소: 거실 · 주방 · 침실 · 현관 · 충전소')
@@ -132,7 +153,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--provider', choices=('openai', 'mock'), default='openai')
     parser.add_argument('--database', type=Path, default=ROOT / '.runtime/agent-console/agent.sqlite3')
-    parser.add_argument('--no-tts', action='store_true', help='음성 출력 끄기')
+    parser.add_argument('--no-tts', action='store_true', help='음성 출력 끄기; 낙상은 /fall text 사용')
     parser.add_argument('--device-index', type=int, default=-1)
     parser.add_argument('--output-device', type=int)
     parser.add_argument('--check', action='store_true', help='음성 장치·모델·라이브러리 준비 검사')
@@ -147,7 +168,7 @@ def main():
             return argument.expanduser()
         if env.get(key):
             return Path(env[key]).expanduser()
-        return legacy if legacy is not None and legacy.is_file() else portable
+        return legacy if legacy.is_file() else portable
     model_path = voice_asset(
         args.stt_model, 'MALBUT_CONSOLE_STT_MODEL',
         ROOT / '.runtime/stt-engine-comparison-20260916/whisper-cpp/models/ggml-small.bin',
@@ -155,7 +176,7 @@ def main():
     )
     library_path = voice_asset(
         args.stt_library, 'MALBUT_CONSOLE_STT_LIBRARY',
-        None,
+        ROOT / '.runtime/fall-voice-20260925/native-build/bin/libmalbut_whisper.dylib',
         ROOT / '.runtime/agent-console/native-build/bin' / (
             'libmalbut_whisper.dylib' if sys.platform == 'darwin' else 'libmalbut_whisper.so'),
     )
@@ -172,7 +193,7 @@ def main():
         synth.load()
     print('\nMalbut 통합 체험기', flush=True)
     print(f'Agent: {args.provider}' + (
-        f' / 대화 {settings.openai_model}'
+        f' / 대화 {settings.openai_model} / 낙상 {settings.openai_general_model or settings.openai_model}'
         if args.provider == 'openai' else ''), flush=True)
     print('대화·기억·설정: 실제 코드 / 선택 음성: 로컬 STT + OpenAI TTS', flush=True)
     print('날씨: 기상청 조회·지역 저장 / 로봇 도구: 모의 실행 / 실제 로봇·카메라 감지: 미연결', flush=True)
@@ -214,6 +235,7 @@ def main():
                                  model_path=model_path, library_path=library_path)
         return audio
     try:
+        situation_factory = build_situation_factory(settings)
         print(HELP, flush=True)
         policy = core.stories()['policy']
         if policy['enabled']:
@@ -278,6 +300,14 @@ def main():
                             audio.synthesizer = synth
                     read_aloud = line.endswith('on')
                     print('음성 출력 ' + ('켬' if read_aloud else '끔'))
+                elif line == '/fall text':
+                    last = text_fall(situation_factory)
+                elif line == '/fall':
+                    if not read_aloud:
+                        print('음성 출력이 꺼져 있어요. /fall text로 시험하거나 /tts on으로 켜세요.')
+                        continue
+                    status, result = get_audio().fall(situation_factory)
+                    last = {'status': status, 'result': asdict(result) if result else None}
                 elif line == '/robot':
                     last = robot_console(settings)
                 elif line.startswith('/tool '):
@@ -290,9 +320,9 @@ def main():
                         str(tests / name) for name in (
                             'test_agent_console_core.py', 'test_agent_console_audio.py',
                             'test_agent_console_robot.py', 'test_agent_console_cli.py',
-                            'test_agent_console_story.py',
+                            'test_agent_console_story.py', 'test_agent_console_fall.py',
                             'test_agent_console_weather.py',
-                        ))]
+                        )), str(ROOT / 'malbut_bringup/test/test_confirmation_audio.py')]
                     test_env = dict(os.environ, PYTHONPATH=os.pathsep.join(
                         str(ROOT / p) for p in ('malbut_agent_server', 'malbut_stt', 'malbut_tts')))
                     subprocess.run(command, cwd=ROOT, env=test_env, check=False)

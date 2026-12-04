@@ -177,5 +177,8 @@ sequenceDiagram
 
 ### 발화 소유권과 접수
 
-Manager가 `SPEAKER` 소유권과 발화 접수를 중재한다. STT 재생 제어와 재생 상태도
+낙상 확인 질문의 `owner_goal_id`에는 하위 Action Goal UUID의 hex를 담는다.
+Manager가 실행 중인 SPEAKER 소유자와 대조한다. 마무리 문장을 Manager가
+`accepted`로 접수한 뒤 판단 결과를 반환하며, 실제 음성 완료까지 기다리지 않는다.
+재생 실패로 이미 확정한 판단을 바꾸지 않는다. STT 재생 제어와 재생 상태도
 Manager를 경유하며, 정상 재생 완료는 `finished`뿐이다.

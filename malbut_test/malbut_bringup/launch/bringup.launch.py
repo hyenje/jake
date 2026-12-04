@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from uuid import uuid4
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction, SetEnvironmentVariable
@@ -43,6 +44,12 @@ def _setup(context):
         value('homecam') == 'auto' and bool(context.environment.get('HOMECAM_BACKEND_URL', '')))
     if media:
         enabled.append('homecam')
+    if value('fall_monitor') != 'false' and (
+            value('fall_monitor') == 'true' or Path(value('fall_config')).expanduser().is_file()):
+        enabled.append('fall')
+        for peer in ('manager', 'bridge', 'vlm'):
+            key = 'fall_' + peer + '_runtime_id'
+            options[key] = options[key] or str(uuid4())
     if value('speech') == 'true':
         enabled.append('speech')
     observed = list(enabled)
@@ -59,9 +66,9 @@ def _setup(context):
                 enabled.remove(name)
                 context.locals.malbut_modules[name] = str(error)
             actions.append(LogInfo(msg=str(error)))
-    # The Agent holds the speech dialogue. Included after speech so it can see
-    # whether speech started (agent.launch.py "auto").
-    if 'speech' in enabled:
+    # The Agent holds the fall rules and the dialogue. Included after fall and
+    # speech so it can see which of them started (agent.launch.py "auto").
+    if 'fall' in enabled or 'speech' in enabled:
         enabled.append('agent')
     for name in enabled:
         settings = dict(options)
@@ -103,6 +110,7 @@ def _setup(context):
         'patrol': ['patrol_manager'], 'autoslam': ['autoslam', 'autoslam_map_saver'],
         'manual': ['manual_control'], 'relocalization': ['relocalization'],
         'homecam': ['homecam_media_agent'],
+        'fall': ['malbut_fall_rules', 'malbut_fall_pose', 'malbut_cloud_fall_monitor'],
         'speech': ['malbut_stt', 'malbut_agent_communication', 'malbut_tts'],
     }
     endpoints = {
@@ -116,7 +124,7 @@ def _setup(context):
     topic_options = ['scan_topic', 'odom_topic', 'static_map_topic']
     if 'tracking' in observed:
         topic_options += ['rgb_topic', 'depth_topic', 'camera_info_topic']
-    elif 'homecam' in observed:
+    elif 'homecam' in observed or 'fall' in observed:
         topic_options.append('rgb_topic')
     # A read-only sibling, not a gate or an owner of any module's process.
     actions.append(Node(

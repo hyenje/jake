@@ -1,7 +1,7 @@
 import { getD1 } from ".";
 import { ensureDatabaseSchema } from "./migration-state";
 
-/** Per-minute request counter shared by playback, live and service-key routes. */
+/** Per-minute request counter shared by playback, live and fall review routes. */
 export async function consumeRequestRateLimit(input: {
   userId: string;
   roomCode: string;

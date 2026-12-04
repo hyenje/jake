@@ -21,8 +21,8 @@ class CompanionCloudClient(HomecamQueryClient):
         self._url = self._url.removesuffix('/agent/operate') + '/companion'
 
     def sync(self, report):
-        from malbut_agent_server.service_keys import read_token
-        token = read_token(self._token_file)
+        from malbut_agent_server.fall_upload_worker import _read_token
+        token = _read_token(self._token_file)
         if not token or any(c.isspace() for c in token):
             raise ValueError('invalid device credential')
         request = urllib.request.Request(self._url, data=json.dumps(report).encode(), method='POST',

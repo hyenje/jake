@@ -3,6 +3,7 @@ import test from "node:test";
 import path from "node:path";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import { fallDatabase, moduleLoader, testUserId } from "./helpers/fall-db-harness.mjs";
 
@@ -19,14 +20,12 @@ async function withDatabase(run) {
 
 test("voice contract only accepts bounded device operations and no identity, URLs or consent changes", () => {
   const { parseVoiceRequest: parse } = moduleLoader()("app/voice-agent-contract.ts");
-  assert.ok(parse(input("homecam_settings", { cameraEnabled: true, microphoneEnabled: false })));
+  assert.ok(parse(input("homecam_settings", { cameraEnabled: true, fallEnabled: false })));
   assert.ok(parse(input("homecam_events", { limit: 20, eventType: "cat" })));
   assert.ok(parse(input("result_publish", { kind: "mission", title: "순찰", summary: "끝났어요", state: "succeeded" })));
   assert.ok(parse(input("result_publish", { kind: "homecam", title: "홈캠", summary: "저장됐어요" })));
   for (const value of [input("shell", {}), input("homecam_status", { deviceId: "robot-b" }),
     { ...input("homecam_status"), deviceId: "robot-b" }, input("homecam_settings", { cloudConsent: true }),
-    input("homecam_settings", { fallEnabled: true }), input("homecam_falls", {}),
-    input("result_publish", { kind: "fall", title: "x", summary: "x", referenceId: "fall-a" }),
     input("homecam_settings", { enabled: true }), input("homecam_settings", {}),
     input("homecam_settings", { cameraEnabled: 1 }), input("homecam_events", { limit: 21 }),
     input("homecam_events", { limit: -1 }), input("homecam_events", { eventType: "fall" }),
@@ -61,10 +60,10 @@ test("delegation defaults off, is owner-only and ordinary robot results do not n
   });
 });
 
-test("settings save once, advance media revision and flow through existing heartbeat", async () => {
+test("settings save once, preserve cloud consent, advance fall revision and flow through existing heartbeat", async () => {
   await withDatabase(async (h, repo, originalLoad) => {
     await repo.saveVoiceDelegation("robot-a", "u-owner", true);
-    const request = input("homecam_settings", { cameraEnabled: true, microphoneEnabled: false });
+    const request = input("homecam_settings", { cameraEnabled: true, fallEnabled: true, microphoneEnabled: false });
     const first = await repo.operateVoiceDevice(device, request);
     assert.equal(first.code, "SETTINGS_SAVED");
     assert.equal(first.result.savedRevision, "2");
@@ -72,8 +71,9 @@ test("settings save once, advance media revision and flow through existing heart
     assert.deepEqual(await repo.operateVoiceDevice(device, request), first);
     await assert.rejects(repo.operateVoiceDevice(device, { ...request, arguments: { cameraEnabled: false } }), /CONFLICT/);
     const state = (await h.db.query("SELECT * FROM device_state WHERE device_id='robot-a'")).rows[0];
+    assert.equal(state.fall_cloud_consent, false);
     assert.equal(state.microphone_enabled, 0);
-    assert.equal(state.media_settings_revision, "2");
+    assert.equal(state.fall_settings_revision, "2");
     const load = moduleLoader({
       [path.join(h.root, "db/postgres.ts")]: originalLoad("db/postgres.ts"),
       [path.join(h.root, "app/device-auth.ts")]: { getRequestDevice: async () => device },
@@ -85,14 +85,14 @@ test("settings save once, advance media revision and flow through existing heart
     const payload = await heartbeat.json();
     assert.equal(payload.mediaSettingsRevision, "2");
     assert.deepEqual(payload.desiredState, { cameraEnabled: true, monitoringEnabled: false, microphoneEnabled: false });
-    assert.equal(payload.fallSettings, undefined);
+    assert.deepEqual(payload.fallSettings, { settingsRevision: "2", enabled: true, cameraEnabled: true, cloudConsent: false });
   });
 });
 
-test("media status distinguishes saved, applied receipts, failed receipts and stale evidence", async () => {
+test("media and fall status distinguish saved, applied receipts, failed receipts and stale evidence", async () => {
   await withDatabase(async (h, repo, originalLoad) => {
     await repo.saveVoiceDelegation("robot-a", "u-owner", true);
-    const saved = await repo.operateVoiceDevice(device, input("homecam_settings", { microphoneEnabled: false }));
+    const saved = await repo.operateVoiceDevice(device, input("homecam_settings", { microphoneEnabled: false, fallEnabled: true }));
     const load = moduleLoader({
       [path.join(h.root, "db/postgres.ts")]: originalLoad("db/postgres.ts"),
       [path.join(h.root, "app/device-auth.ts")]: { getRequestDevice: async () => device },
@@ -123,6 +123,12 @@ test("media status distinguishes saved, applied receipts, failed receipts and st
     result = await status("new-waiting");
     assert.equal(result.mediaSettingsRevision, "3");
     assert.equal(result.mediaApplyReceipt.state, "waiting");
+    assert.equal(result.settingsRevision, saved.result.savedRevision, "microphone must not advance fall revision");
+    const fall = { bridgeRuntimeId: "bridge-a", managerRuntimeId: "manager-a", runtimeId: "fall-a",
+      sequence: "1", snapshotSequence: "1", requestedRevision: result.settingsRevision, appliedRevision: result.settingsRevision,
+      applied: true, enabled: true, cameraEnabled: true, cloudConsent: false, reasonCode: "applied", reportAgeS: 0 };
+    assert.equal((await heartbeat({ fallSettingsReport: fall })).status, 200);
+    assert.equal((await status("fall-applied")).fallApplyReceipt.state, "reported_applied");
     await repo.saveVoiceDelegation("robot-a", "u-owner", false);
     const refused = await repo.operateVoiceDevice(device, input("result_publish", { kind: "homecam", title: "홈캠", summary: "상태" }));
     assert.equal(refused.code, "VOICE_DELEGATION_REQUIRED");
@@ -181,16 +187,23 @@ test("record reads and published references stay inside authenticated device, wi
   await withDatabase(async (h, repo) => {
     await repo.saveVoiceDelegation("robot-a", "u-owner", true);
     await h.db.exec(`INSERT INTO homecam_events(id,device_id,event_type,occurred_at,idempotency_key,request_fingerprint) VALUES
-      ('event-a','robot-a','cat',CURRENT_TIMESTAMP,'event-a','a'),('event-b','robot-b','person',CURRENT_TIMESTAMP,'event-b','b');`);
+      ('event-a','robot-a','cat',CURRENT_TIMESTAMP,'event-a','a'),('event-b','robot-b','person',CURRENT_TIMESTAMP,'event-b','b');
+      INSERT INTO fall_incidents(device_id,incident_id,boot_id,evidence_revision,state,occurred_at) VALUES
+      ('robot-a','fall-a','boot-a',1,'resolved',CURRENT_TIMESTAMP),('robot-b','fall-b','boot-b',1,'help_required',CURRENT_TIMESTAMP);`);
     const events = await repo.operateVoiceDevice(device, input("homecam_events"));
     assert.deepEqual(events.result.events.map((e) => e.id), ["event-a"]);
     assert.equal(events.result.events[0].href, "/voice-results/robot-a/event/event-a");
+    assert.deepEqual((await repo.operateVoiceDevice(device, input("homecam_falls"))).result.incidents.map((i) => i.id), ["fall-a"]);
     assert.deepEqual((await repo.operateVoiceDevice(device, input("homecam_recordings"))).result.recordings, []);
     const publish = (referenceId) => input("result_publish", { kind: "event", title: "감지", summary: "기록", referenceId }, referenceId);
     assert.equal((await repo.operateVoiceDevice(device, publish("event-b"))).code, "VOICE_REFERENCE_NOT_FOUND");
     const eventResult = await repo.operateVoiceDevice(device, publish("event-a"));
     assert.equal(eventResult.success, true);
     assert.equal(eventResult.result.referenceHref, "/voice-results/robot-a/event/event-a");
+    const fall = await repo.operateVoiceDevice(device, input("result_publish", {
+      kind: "fall", title: "낙상", summary: "확인 완료", referenceId: "fall-a",
+    }, "publish-fall"));
+    assert.equal(fall.result.referenceHref, "/voice-results/robot-a/fall/fall-a");
     assert.doesNotMatch(JSON.stringify(await repo.listVoiceHistory("robot-a")), /arn:|presign|playbackUrl|token_digest/);
   });
 });
@@ -272,7 +285,15 @@ test("voice detail pages use current user IDs and bind recording/event rows to t
     });
     assert.match(JSON.stringify(await page("recording", "record-a")), /momentAt/);
     assert.match(JSON.stringify(await page("event", "event-a")), /고양이/);
-    await assert.rejects(page("fall", "fall-a"), /NOT_FOUND/);
+    for (const [answer, label] of [["okay", "응답 · 도움 요청 없음"],
+      ["help_request", "도움 요청"], ["no_response", "응답 없음"], ["failed", "음성 확인 실패"]]) {
+      await h.db.query(`INSERT INTO fall_incidents
+        (device_id,incident_id,boot_id,evidence_revision,state,assessment,answer,occurred_at)
+        VALUES('robot-a',$1,'boot-a',1,$3,'suspected_fall',$2,CURRENT_TIMESTAMP)`,
+      [answer, answer, answer === "okay" ? "resolved" : answer === "help_request" ? "help_required" : "recheck_required"]);
+      const html = renderToStaticMarkup(await page("fall", answer));
+      assert.ok(html.includes(`음성 응답: ${label}`), html);
+    }
     await assert.rejects(page("recording", "record-b"), /NOT_FOUND/);
     await assert.rejects(page("event", "event-b"), /NOT_FOUND/);
     await assert.rejects(page("recording", "record-b", "robot-b"), /NOT_FOUND/);
@@ -286,10 +307,8 @@ test("voice detail pages use current user IDs and bind recording/event rows to t
 test("robot web mirror contains identical voice backend and UI", () => {
   const root = path.resolve(import.meta.dirname, ".."), copy = path.resolve(root, "../malbut_test/malbut_web");
   for (const file of ["app/voice-agent-contract.ts", "app/voice-agent-http.ts", "db/voice-agent.ts",
-    "app/media-settings-contract.ts", "db/media-settings.ts", "app/api/device/v1/heartbeat/route.ts",
-    "db/migrations/0024_voice_agent.sql", "db/migrations/0030_remove_fall_detection.sql",
-    "db/schema.ts", "app/components/voice-agent-panel.tsx",
-    "app/components/homecam-settings.tsx", "app/components/recording-timeline-panel.tsx",
+    "app/media-settings-contract.ts", "db/media-settings.ts", "db/fall-settings.ts", "app/api/device/v1/heartbeat/route.ts",
+    "db/migrations/0024_voice_agent.sql", "db/schema.ts", "app/components/voice-agent-panel.tsx",
     "app/components/managed-robot-controls.tsx", "app/components/robot-map-panel.tsx",
     "app/components/homecam-dashboard.tsx", "app/api/device/v1/agent/operate/route.ts",
     "app/components/homecam-app.tsx", "app/components/voice-recording-result.tsx",

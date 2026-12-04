@@ -6,7 +6,10 @@ from malbut_bringup.launch_support import (
     description, include as _include, package_file as _package_file,
 )
 
-ARGUMENTS = ['rgb_topic', 'camera_info_topic', 'odom_topic']
+ARGUMENTS = [
+    'rgb_topic', 'camera_info_topic', 'odom_topic', 'fall_manager_runtime_id',
+    'fall_bridge_runtime_id', 'fall_vlm_runtime_id',
+]
 
 
 def _setup(context):
@@ -24,6 +27,8 @@ def _setup(context):
             'camera_info_topic': value('camera_info_topic'), 'odom_topic': value('odom_topic'),
             **({'audio_source': 'pulse'}
                if context.environment.get('MALBUT_SHARED_MICROPHONE') else {}),
+            **{'fall_' + key + '_runtime_id': value('fall_' + key + '_runtime_id')
+               for key in ('manager', 'bridge', 'vlm')},
         })]
 
 

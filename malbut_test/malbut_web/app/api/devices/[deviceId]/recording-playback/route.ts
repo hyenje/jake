@@ -1,13 +1,12 @@
-import { userCanViewDevice } from "../../../../../db/homecam";
-import { RECORDING_RETENTION_MS, recordingStreamFor } from "../../../../../db/recording-end";
+import { RECORDING_RETENTION_MS, recordingStreamFor } from "../../../../../db/fall-review";
 import { consumeRequestRateLimit } from "../../../../../db/request-rate-limit";
 import { noStore } from "../../../../api-response";
+import { fallMember } from "../../../../fall-review-route";
 import { requestBrokerEventPlayback } from "../../../../kvs-broker";
 import { resolveDeviceKvsResources, type DeviceKvsEnvironment } from "../../../../kvs-device-config";
-import { createRecordingPlaybackProxy } from "../../../../recording-playback-proxy";
+import { createFallClipPlaybackProxy } from "../../../../recording-playback-proxy";
 import { getRuntimeEnvironment } from "../../../../runtime-env";
 import { sameOriginJsonRequest } from "../../../../same-origin-request";
-import { getRequestUserId } from "../../../../server-auth";
 
 export const dynamic = "force-dynamic";
 type PlaybackEnv = DeviceKvsEnvironment & { KVS_BROKER_SECRET?: string; AUTH_PUBLIC_ORIGIN?: string };
@@ -17,14 +16,11 @@ function isoMs(value: unknown): value is string {
   return typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 }
 
-/** 연속 녹화 화면: a ≤ 10 min window of the recording for playback. */
+/** 연속 녹화 화면: a ≤ 10 min window of the recording for picking a moment. */
 export async function POST(request: Request, context: { params: Promise<{ deviceId: string }> }) {
-  const userId = await getRequestUserId(request);
-  if (!userId) return noStore({ error: "로그인이 필요합니다." }, 401);
   const { deviceId } = await context.params;
-  if (!(await userCanViewDevice(deviceId, userId))) {
-    return noStore({ error: "녹화 영상을 찾을 수 없습니다." }, 404);
-  }
+  const member = await fallMember(request, deviceId);
+  if (member.response) return member.response;
   if (!sameOriginJsonRequest(request)) return noStore({ error: "요청 출처를 확인해 주세요." }, 403);
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 2 ||
@@ -43,16 +39,16 @@ export async function POST(request: Request, context: { params: Promise<{ device
   if (!streamArn || !streams.includes(streamArn)) {
     return noStore({ error: "이 시간의 녹화 영상이 없습니다.", playbackState: "unavailable" }, 404);
   }
-  if (!(await consumeRequestRateLimit({ userId, roomCode: deviceId,
+  if (!(await consumeRequestRateLimit({ userId: member.userId, roomCode: deviceId,
     scope: "recording-playback", limit: 30 }))) {
     return noStore({ error: "재생 요청이 너무 많습니다. 1분 뒤 다시 시도해 주세요." }, 429, { "retry-after": "60" });
   }
   try {
     const playback = await requestBrokerEventPlayback({ deviceId, streamArn, startAt: body.startAt,
       endAt: body.endAt, expiresSeconds: 300 });
-    const proxy = await createRecordingPlaybackProxy({
+    const proxy = await createFallClipPlaybackProxy({
       requestUrl: request.url, publicOrigin: runtime.AUTH_PUBLIC_ORIGIN, playbackUrl: playback.playbackUrl,
-      deviceId, userId, expiresAt: playback.expiresAt,
+      deviceId, userId: member.userId, expiresAt: playback.expiresAt,
     }, runtime.KVS_BROKER_SECRET ?? "");
     // Video time 0 is alignedStartAt (the first archived fragment), not startAt.
     return noStore({ playbackUrl: proxy.playbackUrl, expiresAt: playback.expiresAt,

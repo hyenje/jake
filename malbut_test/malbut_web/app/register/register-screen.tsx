@@ -8,8 +8,8 @@ type Step = "form" | "taken" | "done";
 type History = "keep" | "delete";
 
 const HISTORY_CHOICES: Array<{ value: History; label: string; detail: string }> = [
-  { value: "delete", label: "지우기", detail: "말벗을 다른 집으로 옮길 때. 이전 집에서 설정한 AI·서비스 키를 지워요." },
-  { value: "keep", label: "남기기", detail: "소유자 계정만 잃어버렸을 때. 설정된 AI·서비스 키를 그대로 써요." },
+  { value: "delete", label: "지우기", detail: "말벗을 다른 집으로 옮길 때. 새 소유자는 이전 기록을 볼 수 없어요." },
+  { value: "keep", label: "남기기", detail: "소유자 계정만 잃어버렸을 때. 새 소유자가 이전 기록을 이어서 봐요." },
 ];
 
 // Local UI demo only: TEST-NEW2 registers at once, TEST-TAKE belongs to someone else.
@@ -110,8 +110,8 @@ export function RegisterScreen({ hasHomecam, demo = false }: { hasHomecam: boole
             <p>이 말벗에는 이미 소유자가 있어요. 다시 등록하면 지금의 소유자와 보호자가 모두 지워지고, 내가 새 소유자가 돼요.</p>
             <p className="is-muted">소유자 계정을 쓸 수 없게 됐거나 말벗을 다른 집으로 옮길 때만 다시 등록해 주세요.</p>
             <div className="ui-register-history">
-              <strong>이전 집의 AI·서비스 키는 어떻게 할까요?</strong>
-              <div className="ui-radio-list" role="radiogroup" aria-label="이전 설정">
+              <strong>지난 사건 기록과 의견은 어떻게 할까요?</strong>
+              <div className="ui-radio-list" role="radiogroup" aria-label="지난 기록">
                 {HISTORY_CHOICES.map((choice) => (
                   <button
                     key={choice.value}

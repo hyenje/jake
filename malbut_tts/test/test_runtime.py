@@ -112,7 +112,7 @@ class Harness:
 
 @pytest.mark.parametrize('request_type,audio_id', [
     (DIALOGUE, ''), (DIALOGUE, 'conversation.delay'),
-    (CONFIRMATION, 'operation.submitted'), (NOTIFICATION, 'operation.failed'),
+    (CONFIRMATION, 'fall.confirmation'), (NOTIFICATION, 'operation.failed'),
 ])
 def test_volume_is_fixed_for_each_accepted_request(request_type, audio_id):
     samples = np.array([0.25, -0.5], dtype=np.float32)
@@ -930,7 +930,7 @@ def test_invalid_pending_limits_are_rejected_before_starting_workers(option, val
 START = 'function.get_weather.starting'
 
 
-def test_bundled_notice_finishes_without_calling_unavailable_api():
+def test_bundled_fall_question_finishes_without_calling_unavailable_api():
     import numpy as np
 
     from malbut_tts.api_synthesis import ApiTtsError
@@ -945,15 +945,15 @@ def test_bundled_notice_finishes_without_calling_unavailable_api():
     h = Harness(synth=synth, prerecorded=PrerecordedAudio())
     try:
         pid = h.runtime.submit(
-            '날씨를 확인할게요.',
-            CONFIRMATION, audio_id=START,
+            '실제로 넘어진 분이 있나요, 아니면 그냥 누워 있거나 쉬고 있는 건가요?',
+            CONFIRMATION, audio_id='situation.fall.confirmation',
         )
         player = h.active(pid)
         assert player.finishing.wait(3)
         assert synth.texts == []
         assert all(rate == 24000 for _, rate in player.audio)
         pcm = np.concatenate([audio for audio, _ in player.audio])
-        assert pcm.size > 12000 and np.any(pcm)
+        assert pcm.size > 24000 and np.any(pcm)
         assert (pid, 'finished') not in h.events
         player.drain.set()
         h.wait(pid, 'finished')

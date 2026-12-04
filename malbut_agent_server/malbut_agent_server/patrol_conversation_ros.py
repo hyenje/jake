@@ -122,6 +122,8 @@ class RosPatrolConversation:
         now = self.clock()
         scene = getattr(self.node, '_scene', None)
         return (not self._closed and not self.node._closing
+                and not self.node._in_fall_window
+                and not (self.node.situation and self.node.situation.active)
                 and self._system_idle and self.node.count_publishers('/malbut/state') > 0
                 and self._odom_at is not None and 0 <= now - self._odom_at <= 1.5
                 and self._stationary_since is not None and now - self._stationary_since >= 2
@@ -189,6 +191,8 @@ class RosPatrolConversation:
 
     def receive(self, message):
         """Route our wake-free reply into ordinary dialogue, leaving other sessions alone."""
+        if self.node._in_fall_window or (self.node.situation and self.node.situation.active):
+            return False
         if not message.utterance_id.strip() or len(message.utterance_id) > 256:
             return False
         preference = conversation_preference(message.text)

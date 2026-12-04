@@ -146,6 +146,20 @@ def test_blocked_unknown_and_outside_points_are_not_nav2_goals(navigation):
         NavigationTargets().resolve_point(0, 0, None, str(path))
 
 
+def test_all_new_moves_keep_existing_fall_guard(navigation):
+    missions, manager, _, _ = navigation
+    missions._move_refusal = lambda: 'fall check'
+    for index, (tool, args) in enumerate([
+        ('request_rotation', {'direction': 'left', 'angle_deg': 90}),
+        ('request_backup', {'distance_m': 0.2}),
+        ('request_navigation_point', {'map_revision': 'old', 'x': 0, 'y': 0, 'yaw_deg': None}),
+        ('request_waypoints', {'map_revision': 'old', 'waypoints': [
+            {'location': '거실', 'x': None, 'y': None, 'yaw_deg': None}]}),
+    ]):
+        assert missions.prepare(str(index), tool, args).blocked
+    assert manager.submissions == []
+
+
 def test_manifests_target_only_existing_actions_and_waypoints_stop_on_failure():
     root = Path(__file__).parents[2]
     for capability, action in [('spin', 'Spin'), ('backup', 'BackUp'),

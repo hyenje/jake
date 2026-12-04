@@ -18,7 +18,7 @@ ROS 2 Humble과 Gazebo Fortress에서 Malbut 로봇 모델과 시뮬레이션 �
   - 지도 기반 카메라 순찰: `malbut_patrol`
 - 공통 ROS 인터페이스: `malbut_interfaces`
 - 실로봇 기동: `malbut_bringup` ([ROSOrin 실행 안내](../malbut_bringup/README_OPERATIONS.md))
-- 홈캠 패키지: `homecam_media_agent`
+- 홈캠 패키지: `homecam_media_agent`, `homecam_detector`
 - 홈캠 웹·백엔드: `malbut_web`
 - 대화·에이전트 계약 패키지: `malbut_agent_server`
 

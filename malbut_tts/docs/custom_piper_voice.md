@@ -1,6 +1,6 @@
 # 사용자 Piper 음성 설치
 
-대화용 ONNX 모델만 바꾸면 저장된 작업·오류 안내는 이전 목소리로
+대화용 ONNX 모델만 바꾸면 저장된 작업·오류·상황 확인 안내는 이전 목소리로
 남는다. 같은 모델로 안내 카탈로그를 생성하고, 로봇의 `tts.yaml`에
 `model_path`와 `audio_directory`를 함께 지정한다. 모델과 WAV는 로봇에 별도로
 설치하며 Git merge/pull만으로 전달되지 않는다.
@@ -83,9 +83,9 @@ PY
 기존 speech/Bringup을 정상적으로 재시작한다. 별도 TTS 노드를 중복 실행하지
 않는다. `ros2 param get /malbut_tts model_path`와
 `ros2 param get /malbut_tts audio_directory`로 실제 적용 경로를 확인한다.
-작업 완료·오류·날씨 시작 안내는 각각 `operation.succeeded`, `operation.failed`,
-`function.get_weather.starting`이다. 청취 시험은 TTS에 해당 `audio_id`를 전달하고
-실제 미션을 발생시키지 않는다. 재생 완료 상태와 스피커 출력,
+작업 완료·오류·낙상 확인 안내는 각각 `operation.succeeded`, `operation.failed`,
+`situation.fall.confirmation`이다. 청취 시험은 TTS에 해당 `audio_id`를 전달하고
+실제 미션이나 낙상 이벤트를 발생시키지 않는다. 재생 완료 상태와 스피커 출력,
 사용자의 실제 청취 결과를 따로 확인한다.
 
 현재 Piper 모드의 대화·안내 선택은 이 설정 파일에 저장되어 재시작 후에도

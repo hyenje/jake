@@ -77,7 +77,7 @@ SPEECH_MISSION_TOOLS = (
 
 HOMECAM_QUERY_TOOLS = (
     'get_homecam_status', 'get_homecam_events',
-    'get_homecam_recordings',
+    'get_homecam_recordings', 'get_homecam_falls',
 )
 
 PATROL_QUERY_TOOLS = ('search_patrol_observations',)
@@ -393,6 +393,11 @@ _ADDITIONAL_TOOLS = {
     ),
     'get_homecam_recordings': (
         'Query recent Homecam recording metadata, not video content.',
+        {'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20}},
+    ),
+    'get_homecam_falls': (
+        'Query recorded Homecam fall incidents. These are observations, '
+        'not a fresh medical diagnosis.',
         {'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20}},
     ),
 }

@@ -45,7 +45,7 @@ def test_robot_speech_launch_and_native_assets_match_source():
         'malbut_bringup/launch/manual.launch.py',
         'malbut_bringup/launch/relocalization.launch.py',
         'malbut_bringup/launch/homecam.launch.py',
-        'malbut_bringup/launch/agent.launch.py',
+        'malbut_bringup/launch/fall.launch.py',
         'malbut_bringup/malbut_bringup/launch_support.py',
         'malbut_bringup/malbut_bringup/readiness.py',
         'malbut_bringup/malbut_bringup/web_panel.py',
@@ -125,19 +125,15 @@ def test_robot_feature_idle_hooks_match_source():
 def _without_resource_monitor(deployed):
     """Allow only the reviewed test-only observer hooks, not application drift."""
     replacements = (
-        ('from pathlib import Path\n\n', ''),
         ('from malbut_resource_monitor.launch_support import record_first\n', ''),
         ('from launch.actions import DeclareLaunchArgument, LogInfo,',
          'from launch.actions import LogInfo,'),
         ("    startup = actions\n"
          "    if value('resource_monitor') == 'true':\n"
-         "        return record_first(startup, value('resource_log_root'), "
-         "value('resource_topic_mode'))\n"
+         "        return record_first(startup, value('resource_log_root'))\n"
          "    return startup\n", '    return actions\n'),
         ("        DeclareLaunchArgument('resource_monitor', default_value='true', "
          "choices=['true', 'false']),\n"
-         "        DeclareLaunchArgument('resource_topic_mode', default_value='light',\n"
-         "                              choices=['light', 'full']),\n"
          "        DeclareLaunchArgument('resource_log_root',\n"
          "                              default_value=str(Path.home() / "
          "'.ros/malbut/resource_logs')),\n", ''),
@@ -162,11 +158,17 @@ def test_robot_measurement_launch_marker_is_scoped():
         observed.append(ctx.environment['MALBUT_MEASUREMENT_LAUNCH'])
         return []
 
-    for name in ('tracking', 'homecam', 'robot'):
+    for name in ('tracking', 'fall', 'robot'):
         action = support['module_actions'](name, capture)
         visit_all_entities_and_collect_futures(action, context)
         assert context.environment['MALBUT_MEASUREMENT_LAUNCH'] == 'outer'
-    assert observed == ['tracking', 'homecam', 'robot']
+    assert observed == ['tracking', 'fall', 'robot']
+
+
+def test_robot_fall_startup_helper_matches_source():
+    """Include the VLM config validator imported by the robot launch file."""
+    path = 'malbut_bringup/malbut_bringup/fall_setup.py'
+    assert (SOURCE / path).read_bytes() == (ROBOT / path).read_bytes()
 
 
 def test_robot_build_installs_context_tokenizer():

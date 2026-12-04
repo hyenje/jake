@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import webpush from "web-push";
+import { isFallNotification } from "./fall-notification.mjs";
 
 const sharedSecret = process.env.BROKER_SHARED_SECRET;
 const vapidSubject = process.env.PUSH_VAPID_SUBJECT;
@@ -53,7 +54,8 @@ export async function handler(event) {
             keys: subscription.keys,
           },
           notification,
-          { TTL: 60, urgency: "high" },
+          { TTL: 60, urgency: input.notification.data.kind === "fall" &&
+              input.notification.data.level === "info" ? "normal" : "high" },
         );
         return {
           subscriptionId: subscription.subscriptionId,
@@ -87,7 +89,7 @@ function validatePushRequest(value) {
     value.notification.body.length < 1 ||
     value.notification.body.length > 160 ||
     !isRecord(value.notification.data) ||
-    !isHomecamNotificationData(value.notification.data) ||
+    !(isFallNotification(value.notification) || isHomecamNotificationData(value.notification.data)) ||
     !Array.isArray(value.subscriptions) ||
     value.subscriptions.length < 1 ||
     value.subscriptions.length > 100

@@ -20,7 +20,7 @@ if ! command -v nvcc >/dev/null; then
   exit 1
 fi
 
-# Include the local homecam tree so rosdep recognizes homecam_media_agent.
+# Include the whole local homecam tree so rosdep recognizes homecam_detector.
 package_paths=(
   "$robot_source_dir"/malbut_*
   "$robot_source_dir/malbut_yolo/vendor/yolo_ros/yolo_ros"

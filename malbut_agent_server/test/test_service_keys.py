@@ -8,9 +8,8 @@ import urllib.request
 
 import pytest
 
-from malbut_agent_server.adapters.outbound.homecam_service_keys import (
-    HomecamServiceKeyClient, ServiceKeySyncError,
-)
+from malbut_agent_server.adapters.outbound.homecam_fall_events import FallUploadError
+from malbut_agent_server.adapters.outbound.homecam_service_keys import HomecamServiceKeyClient
 from malbut_agent_server.application.service_key_sync import ServiceKeySync
 from malbut_agent_server.config import Settings
 from malbut_agent_server.providers.base import AgentProvider
@@ -139,7 +138,7 @@ def test_lost_key_file_is_asked_for_again(tmp_path):
 
 def test_failed_sync_keeps_the_last_key_and_sends_health(tmp_path):
     web_sets(tmp_path, 3, OWNER)
-    client = FakeClient(error=ServiceKeySyncError('http_503'))
+    client = FakeClient(error=FallUploadError('http_503'))
     sync = ServiceKeySync(client=client, directory=tmp_path, model='gpt-test')
     health = {'openai': ('invalid', 'authentication_failed')}
     assert sync.apply(sync.fetch(health)) == {'openai': 'kept', 'kma': 'kept'}
@@ -181,7 +180,7 @@ def test_client_posts_versions_model_and_health_only():
             'kma': {'keyVersion': 0, 'changed': False, 'apiKey': None}}
     client, sent = client_with(good)
     result = client.sync({'openai': 1, 'kma': 0}, 'gpt-5.6-luna',
-                         {'openai': ('quota', 'insufficient_quota'), 'kma': ('ok', None)})
+                         {'openai': ('quota', 'insufficient_quota'), 'fall': ('ok', None)})
     assert result == {'openai': (2, True, OWNER), 'kma': (0, False, None)}
     request = sent[0]
     assert request.full_url == 'https://malbut.example/api/device/v1/service-keys'
@@ -189,7 +188,7 @@ def test_client_posts_versions_model_and_health_only():
     assert json.loads(request.data) == {
         'known': {'openai': 1, 'kma': 0}, 'models': {'openai': 'gpt-5.6-luna'},
         'health': {'openai': {'state': 'quota', 'code': 'insufficient_quota'},
-                   'kma': {'state': 'ok', 'code': None}}}
+                   'fall': {'state': 'ok', 'code': None}}}
 
 
 @pytest.mark.parametrize('body', [
@@ -203,7 +202,7 @@ def test_client_posts_versions_model_and_health_only():
 ])
 def test_client_rejects_any_unexpected_reply(body):
     client, _ = client_with(body)
-    with pytest.raises(ServiceKeySyncError) as raised:
+    with pytest.raises(FallUploadError) as raised:
         client.sync({}, None, {})
     assert raised.value.code == 'invalid_ack'
 
@@ -211,22 +210,42 @@ def test_client_rejects_any_unexpected_reply(body):
 def test_client_http_errors_become_codes():
     error = urllib.error.HTTPError('https://malbut.example', 401, 'no', {}, io.BytesIO(b'secret'))
     client, _ = client_with(error=error)
-    with pytest.raises(ServiceKeySyncError) as raised:
+    with pytest.raises(FallUploadError) as raised:
         client.sync({}, None, {})
     assert raised.value.code == 'http_401'
 
 
 # --- key_sync: health board and settings ------------------------------------------------------
 
-def test_health_board_keeps_latest_for_supported_services():
+def test_health_board_keeps_latest_and_reads_fall_results_once():
     board = KeyHealthBoard()
     board.from_message('{"service":"openai","state":"invalid","code":"authentication_failed"}')
     board.from_message('{"service":"openai","state":"broken"}')
     board.from_message('not json')
-    board.from_message('{"service":"unknown","state":"ok"}')
-    board.from_message('{"service":"kma","state":"ok"}')
+    board.from_message('{"service":"fall","state":"ok"}')
+    board.from_fall_status('failed', 'req-1', 'cloud_quota_exhausted')
     assert board.snapshot() == {'openai': ('invalid', 'authentication_failed'),
-                                'kma': ('ok', None)}
+                                'fall': ('quota', 'cloud_quota_exhausted')}
+    board.from_fall_status('completed', 'req-2', '')
+    board.from_fall_status('failed', 'req-3', 'network_failed')
+    assert board.snapshot()['fall'] == ('ok', None)
+    board.from_fall_status('running', 'req-4', 'cloud_auth_required')
+    board.from_fall_status('failed', 'req-5', 'cloud_auth_required')
+    assert board.snapshot()['fall'] == ('invalid', 'cloud_auth_required')
+
+
+def test_fall_payment_failure_replaces_ok_and_reaches_the_web():
+    board = KeyHealthBoard()
+    board.from_fall_status('completed', 'before', '')
+    board.from_fall_status('failed', 'payment', 'cloud_payment_required')
+    assert board.snapshot()['fall'] == ('quota', 'cloud_payment_required')
+    client, sent = client_with({name: {'keyVersion': 0, 'changed': False, 'apiKey': None}
+                                for name in ('openai', 'kma')})
+    client.sync({}, None, board.snapshot())
+    assert json.loads(sent[0].data)['health']['fall'] == {
+        'state': 'quota', 'code': 'cloud_payment_required'}
+    board.from_fall_status('completed', 'recovered', '')
+    assert board.snapshot()['fall'] == ('ok', None)
 
 
 def test_key_sync_needs_the_web_settings_and_defaults_to_the_homecam_device():

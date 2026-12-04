@@ -87,12 +87,12 @@ def test_launch_logs_share_exact_samples_and_gpu_uses_process_identity(tmp_path,
     assert launch == process
     assert launch['gpu_memory_mib'] == 12 and launch['gpu_percent'] is None
     # Fork/exec may expose the marker later; refresh it within the metadata interval.
-    proc_entry(proc, 43, launch='homecam')
+    proc_entry(proc, 43, launch='fall')
     # Reused PID must not receive the cached GPU sample or old launch.
     proc_entry(proc, 42, start=456, launch='robot')
     clock[0] += sampler.metadata_refresh_s
     sampler.sample({'42-123': {'gpu_memory_mib': 12}})
-    assert catalog['43-123']['launch'] == 'homecam'
+    assert catalog['43-123']['launch'] == 'fall'
     assert catalog['42-456']['launch'] == 'robot'
     new = json.loads((store.path / 'launches/robot.jsonl').read_text())
     assert new['gpu_memory_mib'] is None and new['gpu_memory_source'] is None

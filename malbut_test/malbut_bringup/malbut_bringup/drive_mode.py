@@ -10,6 +10,7 @@ patrol or a person following in progress with its mission ID as the session, or 
 with the last patrol's result. The real robot cannot pause either, only stop it.
 """
 
+from datetime import datetime, timezone
 import math
 import re
 
@@ -30,6 +31,17 @@ _PHASES = ('planning', 'navigating', 'observing', 'stopping')
 _PARTIAL = 'No usable untried viewpoint remains'
 _WAITING = 'Waiting for a patrol goal'
 MAX_ROOM_NAMES = 32
+# A fall check (HIGH) takes the wheels from a patrol (LOW); the patrol ends
+# and never resumes itself. 직접 움직이기 (URGENT) is never taken.
+FALL_MISSIONS = ('fall_confirmation', 'fall_approach')
+_UNREACHED = ('no_map', 'no_path', 'timeout', 'failed')
+# The Agent fall rules' status (/malbut/falls/check/status), 목업 27번.
+_CHECK_PHASES = ('approach', 'look', 'ask', 'return', 'wait')
+_WAITING_FOR = ('manual_drive', 'busy')
+# The one fall check (SWM25-261, 목업 32번): which step, and why the robot goes.
+_CHECK_STEPS = ('queued', 'approach', 'compare', 'reverify', 'departure', 'view', 'posture',
+                'closer', 'ask', 'wait', 'return')
+_CHECK_PURPOSES = ('approach', 'revisit', 'recheck', 'stood_up', 'again', 'restart')
 
 
 def drive_mission(system):
@@ -79,7 +91,115 @@ def last_patrol(status):
             'inaccessible_rooms': _rooms(status.get('inaccessible_rooms'))}
 
 
-def robot_drive_mode(system, patrol, tracking, *, ready, can_follow, can_patrol=None):
+def fall_check_active(system, check=None):
+    """
+    Report whether a fall check runs or waits, for status display only.
+
+    ``check`` is the fall rules' fresh status: it also covers the gaps between
+    missions (looking, waiting for 직접 움직이기 to end).
+    """
+    return (isinstance(check, dict) and check.get('active') is True) or any(
+        isinstance(mission, dict) and mission.get('capability_id') in FALL_MISSIONS
+        for key in _MISSION_LISTS for mission in (system or {}).get(key) or [])
+
+
+def fall_check_detail(check):
+    """Return the map screen's fall check stage (목업 27번); None unless one is active."""
+    if not isinstance(check, dict) or check.get('active') is not True:
+        return None
+    target = check.get('target')
+    point = None
+    if (isinstance(target, dict) and all(
+            type(target.get(key)) in (int, float) and math.isfinite(target[key])
+            for key in ('x', 'y'))):
+        point = {'x': round(float(target['x']), 3), 'y': round(float(target['y']), 3)}
+    detail = {
+        'phase': check.get('phase') if check.get('phase') in _CHECK_PHASES else None,
+        'waiting_for': (check.get('waiting_for')
+                        if check.get('waiting_for') in _WAITING_FOR else None),
+        'alerted': check.get('alerted') is True,
+        'target': point,
+    }
+    # Only the one fall check sends these; the earlier check's detail stays as it was.
+    if check.get('step') in _CHECK_STEPS:
+        detail['step'] = check['step']
+    if check.get('purpose') in _CHECK_PURPOSES:
+        detail['purpose'] = check['purpose']
+    return detail
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+class PatrolFallStops:
+    """
+    Remember that the last patrol stopped for a fall check, and how the check ended.
+
+    The patrol node cannot tell a user stop from a preemption; the Manager's
+    mission list can: a fall mission was running or waiting when it ended.
+    """
+
+    def __init__(self, clock=_now):
+        self._clock = clock
+        self._was_running = False
+        self._arrived = False
+        self._since = None
+        self.stop = None
+
+    def observe(self, system, patrol, approach, check=None):
+        running = bool(drive_mission(system)) or (
+            isinstance(patrol, dict) and patrol.get('state') in _PHASES)
+        active = fall_check_active(system, check)
+        result = last_patrol(patrol) if isinstance(patrol, dict) else None
+        if running:
+            if not self._was_running:
+                self.stop = None  # A new patrol: the old reason no longer applies.
+            self._was_running = True
+            return None
+        if self._was_running and result and result['outcome'] == 'stopped' and active:
+            self._since = self._clock()
+            self._arrived = False
+            self.stop = {'stopped_at': self._since.isoformat(timespec='seconds'),
+                         'fall_result': 'pending', 'returned': False}
+        if result is not None:
+            self._was_running = False
+        if self.stop is None:
+            return None
+        self._update(system, approach, active)
+        return dict(self.stop)
+
+    def _update(self, system, approach, active):
+        if isinstance(approach, dict) and self._after(approach.get('at')):
+            phase, outcome = approach.get('phase'), approach.get('outcome')
+            if phase == 'approach' and outcome == 'arrived':
+                self._arrived = True
+            elif phase == 'approach' and outcome in _UNREACHED:
+                self.stop['fall_result'] = 'unreachable'
+            elif phase == 'return':
+                # Without asking: no person, seen off the floor (2026-10-11), or, after
+                # going back to the spot, the guardian was told what it saw (2026-10-12).
+                result = {'off_floor': 'off_floor', 'revisit': 'reported'}.get(
+                    approach.get('reason'), 'not_a_person')
+                self.stop.update(fall_result=result, returned=outcome == 'returned')
+        if self.stop['fall_result'] != 'pending':
+            return
+        confirming = any(isinstance(m, dict) and m.get('capability_id') == 'fall_confirmation'
+                         for key in _MISSION_LISTS for m in (system or {}).get(key) or [])
+        if self._arrived and confirming:
+            self.stop['fall_result'] = 'person'
+        elif not active and not self._arrived:
+            self.stop['fall_result'] = 'asked'  # No drive: asked from where it stood.
+
+    def _after(self, value):
+        try:
+            return datetime.fromisoformat(str(value)) >= self._since.replace(microsecond=0)
+        except (TypeError, ValueError):
+            return False
+
+
+def robot_drive_mode(system, patrol, tracking, *, ready, can_follow, can_patrol=None,
+                     fall_stop=None, fall_check=None):
     """
     Return the drive mode for the state upload.
 
@@ -88,6 +208,7 @@ def robot_drive_mode(system, patrol, tracking, *, ready, can_follow, can_patrol=
     drives on a saved map with a known position; ``can_follow`` that the person
     following server is up (or configured on-demand); ``can_patrol`` overrides
     patrol availability when patrol runs on-demand before publishing status.
+    ``fall_check`` is the fall rules' fresh status.
     """
     mission = drive_mission(system)
     patrol = patrol if isinstance(patrol, dict) else None
@@ -102,10 +223,18 @@ def robot_drive_mode(system, patrol, tracking, *, ready, can_follow, can_patrol=
         'can_pause': False,
         'thoroughness_levels': list(THOROUGHNESS_LEVELS),
         'follow_distance_m': FOLLOW_DISTANCE_M,
+        'fall_check_active': fall_check_active(system, fall_check),
     }
+    check = fall_check_detail(fall_check)
+    if check is not None:
+        detail['fall_check'] = check
     if mission is None:
         result = last_patrol(patrol) if patrol else None
         if result is not None:
+            if result['outcome'] == 'stopped' and isinstance(fall_stop, dict):
+                result.update(outcome='fall_check', stopped_at=fall_stop.get('stopped_at'),
+                              fall_result=fall_stop.get('fall_result'),
+                              returned=fall_stop.get('returned') is True)
             detail['last_patrol'] = result
         return {'mode': 'idle', 'state': 'idle', 'sessionId': None, 'message': None,
                 'detail': detail}

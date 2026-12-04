@@ -24,7 +24,7 @@
 
 제조사 ROS 환경을 source한 뒤, 최초 설치나 의존성 변경 때 `setup.sh`를 실행한다.
 OS 개발 패키지·홈캠 의존성·로봇 ROS 의존성을 설치하고, 고정 whisper.cpp 소스와
-검증된 STT 모델을 준비한다. ROS 의존성 탐색에는 로컬 `homecam_media_agent`도 포함된다.
+검증된 STT 모델을 준비한다. ROS 의존성 탐색에는 로컬 `homecam_detector`도 포함된다.
 정상 음성 소스·모델은 재사용하며, 기존 수정 파일은 덮어쓰지 않는다.
 현재 JetPack과 맞는 `nvcc`가 필요하며 JetPack·CUDA·PyTorch를 재설치하지 않는다.
 

@@ -12,6 +12,11 @@ from malbut_agent_server.schemas import RobotState, SpeechAgentRequest, copy_req
 from malbut_agent_server.speech_scene import LatestScene, TurnImage
 
 
+def settings(now, *, camera=True, consent=True, state='confirmed'):
+    return SimpleNamespace(server_checked_at=now, camera_enabled=camera,
+                           cloud_consent=consent, check_state=state, enabled=False)
+
+
 def request(image=None):
     return SpeechAgentRequest(
         'request', 'speaker', 'conversation', 'turn', '앞에 뭐가 보여?', RobotState(), (),
@@ -20,19 +25,19 @@ def request(image=None):
     )
 
 
-def test_latest_frame_only_and_camera_enabled_gates_capture():
+def test_latest_frame_only_and_fall_enabled_is_not_camera_consent():
     now = [100.0]
     cache = LatestScene(cloud_settings_required=True, clock=lambda: now[0])
     cache.observe_image('before-permission', 99.9, 0.1)
     assert cache.capture(lambda _: b'jpeg')[1] is None
-    cache.observe_camera_enabled(SimpleNamespace(data=True))
+    cache.observe_settings(settings(now[0]))
     cache.observe_image('old', 99.9, 0.1)
     cache.observe_image('latest', 100.0, 0)
     encoded = []
     context, image = cache.capture(lambda raw: encoded.append(raw) or b'jpeg')
     assert encoded == ['latest'] and image.usable()
     assert context['source_stamp_s'] == 100.0
-    cache.observe_camera_enabled(SimpleNamespace(data=False))
+    cache.observe_settings(settings(now[0], camera=False))
     assert not image.usable()
     assert cache.capture(lambda _: b'jpeg')[1] is None
 
@@ -56,33 +61,30 @@ def test_retry_does_not_recapture_and_expires_from_original_source_time():
     assert cache.capture(lambda _: b'new-jpeg')[1] is not None
 
 
-def test_standalone_honors_observed_camera_off_and_reenable():
+def test_settings_expire_and_standalone_also_honors_observed_off_setting():
     now = [100.0]
     cache = LatestScene(cloud_settings_required=False, clock=lambda: now[0])
-    cache.observe_camera_enabled(False)
+    cache.observe_settings(settings(100.0, consent=False))
     cache.observe_image('raw', 100, 0)
     assert cache.capture(lambda _: b'jpeg')[1] is None
-    cache.observe_camera_enabled(True)
+    now[0] = 100.1
+    cache.observe_settings(settings(now[0]))
     cache.observe_image('raw', 100, 0)
     _, image = cache.capture(lambda _: b'jpeg')
-    assert image is not None and image.usable()
-    cache.observe_camera_enabled(False)
+    now[0] = 131
     assert not image.usable()
 
 
-def test_camera_disabled_revokes_previous_capture_even_after_reenable():
+def test_old_confirmed_snapshot_cannot_restore_revoked_camera_consent():
     now = [100.0]
     cache = LatestScene(cloud_settings_required=True, clock=lambda: now[0])
-    cache.observe_camera_enabled(True)
-    cache.observe_image('raw', 100, 0)
-    _, image = cache.capture(lambda _: b'jpeg')
-    assert image is not None and image.usable()
-    cache.observe_camera_enabled(False)
-    assert not image.usable()
-    assert cache._frame is None
-    cache.observe_camera_enabled(True)
-    assert not image.usable()
-    assert cache.capture(lambda _: b'jpeg')[1] is None
+    cache.observe_settings(settings(100.0))
+    now[0] = 101.0
+    cache.observe_settings(settings(101.0, consent=False))
+    for checked in (100.0, 101.0):
+        cache.observe_settings(settings(checked))
+        cache.observe_image('raw', 101, 0)
+        assert cache.capture(lambda _: b'jpeg')[1] is None
 
 
 def test_bytes_never_enter_json_or_repr_but_survive_internal_orchestrator_copies():
@@ -202,7 +204,7 @@ def test_releasing_raw_pixels_preserves_frozen_image_until_revocation():
     cache.clear_frame()
     assert cache.capture(lambda _: pytest.fail('raw image must be released'))[1] is None
     assert image.usable()
-    cache.observe_camera_enabled(False)
+    cache.observe_settings(settings(cache.clock(), consent=False))
     assert not image.usable()
 
 

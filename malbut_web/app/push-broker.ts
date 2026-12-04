@@ -4,6 +4,7 @@ import {
   revokePushSubscriptionsById,
 } from "../db/homecam";
 import { shouldPrunePushSubscription } from "../db/homecam-validation";
+import { buildFallNotification } from "../infra/aws/push-broker/fall-notification.mjs";
 
 type PushBrokerEnv = {
   PUSH_BROKER_URL?: string;
@@ -30,6 +31,25 @@ type PushDispatchHooks = {
   beforeBatch?: () => Promise<void>;
   onResults?: (results: Array<{ subscriptionId: string; status: number }>) => Promise<void>;
 };
+
+/** Trusted server boundary only. The caller must persist/deduplicate the intent
+ * and authenticate the device before dispatch. No public route is exposed. */
+export async function dispatchFallPush(input: {
+  deviceId: string;
+  notificationId: string;
+  incidentId: string;
+  level: "info" | "check" | "urgent";
+  /** A contract reason; buildFallNotification refuses any other. */
+  reason: string;
+  occurredAt: string;
+  resend?: true;
+  /** The robot's check round; from 2 the push reads "[재확인 · N회차]" (목업 31·37번). */
+  checkRound?: number;
+}, hooks: PushDispatchHooks = {}) {
+  const notification = buildFallNotification(input);
+  if (!notification) throw new Error("FALL_NOTIFICATION_INVALID");
+  return dispatchDevicePush(input.deviceId, (title) => ({ title, ...notification }), hooks);
+}
 
 export async function dispatchHomecamEventPush(input: {
   deviceId: string;

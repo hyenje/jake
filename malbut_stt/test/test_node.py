@@ -664,7 +664,7 @@ def test_local_entrypoint_wires_continuous_pipeline_and_ros_callbacks(runtime, t
     ]
     assert set(runtime.calls['subscriptions']) == {
         '/malbut/speech/playback_status', '/malbut/speech/response', '/rosout',
-        '/malbut/speech/end_dialogue',
+        '/malbut/falls/check/status', '/malbut/speech/end_dialogue',
     }
     assert runtime.calls['web_talk_quiet'] == [False]
     assert set(runtime.clients) == {
@@ -736,6 +736,32 @@ def test_web_talk_service_acknowledges_gate_and_clears_stale_classification(runt
     assert main([]) == 0
 
 
+@pytest.mark.parametrize('phase, refused', [
+    ('approach', True), ('look', True), ('ask', True), ('wait', True), ('return', False),
+])
+def test_web_talk_waits_for_a_fall_check_until_its_question_ends(runtime, phase, refused):
+    """2026-10-13: the fall check comes before the guardian's talk."""
+    runtime.accepted = True
+
+    def on_spin():
+        runtime.callbacks['/malbut/falls/check/status'](SimpleNamespace(
+            data=json.dumps({'active': True, 'phase': phase})))
+        talk = runtime.callbacks['/malbut/speech/web_talk_control']
+        response = talk(SimpleNamespace(lease_id='web-1', active=True, ttl_s=3.0),
+                        SimpleNamespace())
+        assert response.accepted is not refused
+        # Refused, a talk already going is let go at its renewal.
+        assert runtime.calls['web_talk'] == (('web-1', False, 0.0) if refused
+                                             else ('web-1', True, 3.0))
+        # Ending a talk is never refused.
+        assert talk(SimpleNamespace(lease_id='web-1', active=False, ttl_s=0.0),
+                    SimpleNamespace()).accepted
+        raise KeyboardInterrupt
+
+    runtime.on_spin = on_spin
+    assert main([]) == 0
+
+
 def test_companion_session_is_rejected_before_audio_capture_when_diagnostics_enabled(
         runtime, monkeypatch, tmp_path):
     monkeypatch.setenv('MALBUT_STT_DIAGNOSTIC_DIR', str(tmp_path / 'diagnostics'))
@@ -744,8 +770,8 @@ def test_companion_session_is_rejected_before_audio_capture_when_diagnostics_ena
         callback = runtime.callbacks['/malbut/speech/session_control']
         response = callback(SimpleNamespace(session_id='patrol-chat-private', active=True), SimpleNamespace())
         assert not response.accepted
-        # Non-companion sessions retain their existing behavior.
-        response = callback(SimpleNamespace(session_id='other-session-1', active=True), SimpleNamespace())
+        # The diagnosis feature and fall checks retain their existing behavior.
+        response = callback(SimpleNamespace(session_id='fall-check-1', active=True), SimpleNamespace())
         assert response.accepted
         raise KeyboardInterrupt
 

@@ -134,7 +134,7 @@ def test_other_log_views_still_use_original_single_metric(viewer):
 
 def test_launch_gpu_selection_pages_and_browser_history(viewer):
     page, store, _ = viewer
-    for launch, pid, name in [('tracking', 123, 'yolo_node'), ('homecam', 456, 'homecam_media_agent_node')]:
+    for launch, pid, name in [('tracking', 123, 'yolo_node'), ('fall', 456, 'fall_coordinator')]:
         store.register('launches/' + launch, kind='launch', label=launch)
         store.process(f'{pid}-45', dict(pid=pid, launch=launch, group='perception',
                                         executable='/test/' + name, ros_node_names=[name]))
@@ -153,7 +153,7 @@ def test_launch_gpu_selection_pages_and_browser_history(viewer):
     assert page.locator('#catalogPanel').is_hidden()
     assert page.locator('#actionPanel').is_hidden()
     assert page.evaluate('rows.at(-1).gpu_memory_mib') is None
-    page.get_by_role('checkbox', name='homecam.launch.py · 홈캠', exact=True).uncheck()
+    page.get_by_role('checkbox', name='fall.launch.py · 낙상', exact=True).uncheck()
     playwright.expect(page.locator('#seriesCount')).to_contain_text('1 / 1')
     page.get_by_role('link', name='프로세스 / 원본', exact=True).click()
     playwright.expect(page.locator('#catalogPanel')).to_be_visible()
@@ -164,7 +164,7 @@ def test_launch_gpu_selection_pages_and_browser_history(viewer):
     page.reload()
     playwright.expect(page.locator('#pageTitle')).to_have_text('launch별 자원')
     playwright.expect(page.locator('#metric')).to_have_value('gpu_memory_mib')
-    assert not page.get_by_role('checkbox', name='homecam.launch.py · 홈캠', exact=True).is_checked()
+    assert not page.get_by_role('checkbox', name='fall.launch.py · 낙상', exact=True).is_checked()
     assert page.locator('#pages a[aria-current="page"]').get_attribute('href') == '#launch'
 
 

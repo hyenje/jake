@@ -48,7 +48,7 @@ export function SocialLoginPanel({
       <header className="ui-login-head">
         <span className="ui-login-mark" aria-hidden="true">말</span>
         <h1>말벗 홈캠</h1>
-        <p>로그인하고 우리 집 말벗의 상태와 영상을 확인해 보세요.</p>
+        <p>로그인하고 우리 집 말벗의 상태와 사건을 확인해 보세요.</p>
       </header>
 
       {message && <p className="ui-login-error" role="alert">{message}</p>}

@@ -1,4 +1,4 @@
-"""Check real-robot and simulation media wiring without drivers, models, or cloud requests."""
+"""Check real-robot media wiring without drivers, models, or cloud requests."""
 
 import importlib.util
 from pathlib import Path
@@ -28,44 +28,45 @@ def _launch(name, *, root=ROOT, **overrides):
     return description.entities, context
 
 
+@pytest.mark.parametrize('profile', ['homecam_sim.launch.py'])
 @pytest.mark.parametrize('root', [ROOT, ROOT.parent / 'malbut_test/homecam_agent'])
-def test_homecam_sim_starts_media_only(root):
-    actions, context = _launch('homecam_sim.launch.py', root=root, image_topic='/test/rgb')
-    nodes = [n for n in actions if isinstance(n, Node)]
-    assert [n.node_package for n in nodes] == ['homecam_media_agent']
-    assert [n.node_executable for n in nodes] == ['homecam_media_agent_node']
-    declared = {a.name for a in actions if isinstance(a, DeclareLaunchArgument)}
-    assert not declared & {
-        'model_path',
-        'pose_model_path',
-        'event_clips_enabled',
-        'navigation_status_topic',
-        'detector_python_executable',
-        'yolo_execution_provider',
-        'pose_execution_provider',
-    }
+@pytest.mark.parametrize('overrides,expected', [
+    ({}, ('auto', 2, False, 'auto', 2, False, 1)),
+    ({'yolo_execution_provider': 'cuda', 'pose_execution_provider': 'cpu',
+      'yolo_intra_op_num_threads': '3', 'pose_opencv_num_threads': '2'},
+     ('cuda', 3, False, 'cpu', 2, False, 2)),
+])
+def test_homecam_execution_settings_reach_only_detector(profile, root, overrides, expected):
+    actions, context = _launch(profile, root=root, image_topic='/test/rgb',
+                               detector_python_executable='/test/runtime/bin/python', **overrides)
+    node = next(n for n in actions if isinstance(n, Node)
+                and n.node_executable == 'homecam_detector_node')
     params = {}
-    for item in evaluate_parameters(context, nodes[0]._Node__parameters):
+    for item in evaluate_parameters(context, node._Node__parameters):
         if isinstance(item, dict):
             params.update(item)
-    assert params['image_topic'] == '/test/rgb'
+    keys = ('yolo_execution_provider', 'yolo_intra_op_num_threads', 'yolo_allow_spinning',
+            'pose_execution_provider', 'pose_intra_op_num_threads', 'pose_allow_spinning',
+            'pose_opencv_num_threads')
+    assert tuple(params[key] for key in keys) == expected
+    assert perform_substitutions(context, node.process_description.prefix) == '/test/runtime/bin/python'
+    media = next(n for n in actions if isinstance(n, Node)
+                 and n.node_executable == 'homecam_media_agent_node')
+    assert all(not set(keys).intersection(item) for item in
+               evaluate_parameters(context, media._Node__parameters) if isinstance(item, dict))
 
 
-@pytest.mark.parametrize('root', [ROOT, ROOT.parent / 'malbut_test/homecam_agent'])
-def test_robot_reuses_media_with_real_camera_and_no_duplicate_detector(root):
-    actions, context = _launch("homecam_robot.launch.py", root=root, device_id="registered-robot")
+def test_robot_reuses_media_with_real_camera_and_no_duplicate_detector():
+    actions, context = _launch("homecam_robot.launch.py", device_id="registered-robot",
+                               fall_bridge_runtime_id="bridge", fall_manager_runtime_id="manager",
+                               fall_vlm_runtime_id="vlm")
     include = next(action for action in actions if isinstance(action, IncludeLaunchDescription))
     options = {
         name: perform_substitutions(context, normalize_to_list_of_substitutions(value))
         for name, value in include.launch_arguments
     }
     assert "start_detector" not in options
-    assert not set(options) & {
-        "fall_bridge_runtime_id",
-        "fall_manager_runtime_id",
-        "fall_vlm_runtime_id",
-    }
-    children, child_context = _launch("homecam_aurora.launch.py", root=root, **options)
+    children, child_context = _launch("homecam_aurora.launch.py", **options)
     active = [action for action in children if isinstance(action, Node)
               and (action.condition is None or action.condition.evaluate(child_context))]
     assert [node.node_package for node in active] == ["homecam_media_agent"]
@@ -78,6 +79,9 @@ def test_robot_reuses_media_with_real_camera_and_no_duplicate_detector(root):
     assert parameters["odom_topic"] == "/odom"
     assert parameters["device_id"] == "registered-robot"
     assert parameters["use_sim_time"] is False
+    assert parameters["fall_bridge_runtime_id"] == "bridge"
+    assert parameters["fall_manager_runtime_id"] == "manager"
+    assert parameters["fall_vlm_runtime_id"] == "vlm"
 
 
 @pytest.mark.parametrize('root', [ROOT, ROOT.parent / 'malbut_test/homecam_agent'])
@@ -88,9 +92,7 @@ def test_standalone_aurora_starts_media_only(root):
     declared = {action.name for action in actions if isinstance(action, DeclareLaunchArgument)}
     assert not declared & {"start_detector", "model_path", "pose_model_path",
                            "event_clips_enabled", "detector_python_executable",
-                           "yolo_execution_provider", "pose_execution_provider",
-                           "fall_bridge_runtime_id", "fall_manager_runtime_id",
-                           "fall_vlm_runtime_id"}
+                           "yolo_execution_provider", "pose_execution_provider"}
     media_parameters = {}
     for values in evaluate_parameters(context, nodes[0]._Node__parameters):
         if isinstance(values, dict):

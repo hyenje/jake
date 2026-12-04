@@ -307,7 +307,7 @@ export class HomecamDevStack extends Stack {
       "PushBrokerSecret",
       `${prefix}/push-broker-secret`,
     );
-    // Derives the AES key for per-robot service keys (OpenAI, KMA) at rest.
+    // Derives the AES key for per-robot fall Cloud keys at rest.
     const fallKeyEncryptionSecret = generatedSecret(
       this,
       "FallKeyEncryptionSecret",
@@ -444,6 +444,8 @@ export class HomecamDevStack extends Stack {
           "kinesisvideo:DescribeStream",
           "kinesisvideo:GetHLSStreamingSessionURL",
           "kinesisvideo:ListFragments",
+          // Fall AI review stills (moment to +5 s).
+          "kinesisvideo:GetImages",
         ],
         resources: streamArns,
       }),
@@ -1021,7 +1023,8 @@ export class HomecamDevStack extends Stack {
     });
     const maintenanceRule = new events.Rule(this, "MaintenanceSchedule", {
       ruleName: `${prefix}-maintenance`,
-      description: "Retries push outbox and removes expired homecam metadata",
+      description: "Retries push outbox, sends fall [재발신] reminders and removes expired homecam metadata",
+      // Fall reminders are 2-3 minutes apart, so this runs every minute.
       schedule: events.Schedule.rate(Duration.minutes(1)),
       enabled: true,
     });

@@ -260,3 +260,29 @@ def test_speak_retry_after_failure(monkeypatch, failure):
         assert console._transcriber is None
     finally:
         console.close()
+
+
+@pytest.mark.parametrize('fails', [False, True])
+def test_fall_delegates_and_always_closes(monkeypatch, fails):
+    cleanup = []
+    outcome = object()
+    engine_factory = object()
+    console = audio.ConsoleAudio(None, emit=lambda _: None)
+    monkeypatch.setattr(console, '_prepare_input', lambda: 'shared-model')
+
+    def run():
+        if fails:
+            raise RuntimeError('synthetic fall failure')
+
+    def factory(*args, **kwargs):
+        assert args[0] == 'shared-model' and args[-1] is engine_factory
+        return SimpleNamespace(run=run, close=lambda: cleanup.append(True),
+                               status='succeeded', result=outcome)
+
+    monkeypatch.setattr(audio._fall, 'VoiceDemo', factory)
+    if fails:
+        with pytest.raises(RuntimeError):
+            console.fall(engine_factory)
+    else:
+        assert console.fall(engine_factory) == ('succeeded', outcome)
+    assert cleanup == [True]

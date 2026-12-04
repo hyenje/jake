@@ -18,6 +18,11 @@ from malbut_agent_server.communication.dialogue_pump import (
     end_voice_turn,
     handle_mission_event,
 )
+from malbut_agent_server.communication.fall_window import (
+    answer_during_fall_check,
+    follow_fall_window,
+    watch_fall_check,
+)
 from malbut_agent_server.mission_speech import MissionAnnouncer
 from malbut_agent_server.speech_dialogue import MAX_SPEECH_ID_LENGTH
 from malbut_agent_server.speech_mission_policy import configure_speech_missions
@@ -50,7 +55,9 @@ class CommunicationDeps:
     string_msg_cls: Any
     manager_client_cls: Any
     dialogue_worker_cls: Any
+    situation_action_server_cls: Any
     build_orchestrator_fn: Callable[..., Any]
+    build_situation_factory_fn: Callable[..., Any]
     receive_transcript_fn: Callable[..., Any]
     transcript_topic: str
     max_pending_addressee_provider: Callable[[], int] = (
@@ -79,7 +86,10 @@ class CommunicationNodeCore:
     _addressee_waiters: Dict[Any, Any]
     _addressee_callbacks: int
     weather_query: Any
+    situation: Any
+    _fall_check: Any
     _patrol_chat: Any
+    _in_fall_window: bool
     _awaiting_reply: Optional[str]
     _speech_qos: Any
     _speech: Any
@@ -89,6 +99,9 @@ class CommunicationNodeCore:
     _scene: Any
     turn_metrics: Any
     _key_health: Any
+    _fall_voice: Any
+    _fall_voice_message: Any
+    _speech_stop: Any
 
     def _init_communication(
         self,
@@ -100,8 +113,10 @@ class CommunicationNodeCore:
         goal_response_timeout_s: float,
         dialogue_factory: Optional[Callable[[], Any]],
         weather_query_timeout_s: float,
+        situation_factory: Optional[Callable[..., Any]],
         enable_manager_commands: bool,
         prerecorded_audio: bool,
+        confirmation_answers: Any,
     ) -> None:
         self._deps = deps
         self._settings = settings
@@ -120,7 +135,11 @@ class CommunicationNodeCore:
         self._addressee_waiters = {}
         self._addressee_callbacks = 0
         self.weather_query = None
+        self.situation = None
+        self._fall_check = None
         self._patrol_chat = None
+        # Between the suspicion and the end of the question (2026-10-13).
+        self._in_fall_window = False
         # The last utterance STT waits on until its reply has played.
         self._awaiting_reply = None
         try:
@@ -129,8 +148,10 @@ class CommunicationNodeCore:
                 goal_response_timeout_s=goal_response_timeout_s,
                 dialogue_factory=dialogue_factory,
                 weather_query_timeout_s=weather_query_timeout_s,
+                situation_factory=situation_factory,
                 enable_manager_commands=enable_manager_commands,
                 prerecorded_audio=prerecorded_audio,
+                confirmation_answers=confirmation_answers,
             )
         except Exception:
             self.destroy_node()  # type: ignore[attr-defined]
@@ -143,8 +164,10 @@ class CommunicationNodeCore:
         goal_response_timeout_s: float,
         dialogue_factory: Optional[Callable[[], Any]],
         weather_query_timeout_s: float,
+        situation_factory: Optional[Callable[..., Any]],
         enable_manager_commands: bool,
         prerecorded_audio: bool,
+        confirmation_answers: Any,
     ) -> None:
         from rcl_interfaces.msg import ParameterDescriptor
 
@@ -209,9 +232,12 @@ class CommunicationNodeCore:
             from malbut_agent_server.foreground_cancel import ForegroundCancellation
 
             self._foreground_cancel = ForegroundCancellation(self)
+            # Without Manager no fall check drives or asks: no window either.
+            self._fall_check = self._watch_fall_check()
             self.speech_missions = SpeechMissions(
                 self.missions,
                 cancel_foreground=self._foreground_cancel,
+                move_refusal=self._fall_check.move_refusal,
             )
             state_qos = deps.qos_profile_cls(depth=1)
             state_qos.reliability = deps.reliability_policy.RELIABLE
@@ -261,9 +287,18 @@ class CommunicationNodeCore:
             **({'missions': self.speech_missions}
                if self.speech_missions is not None else {}),
         )
+        self.situation = deps.situation_action_server_cls(
+            self,
+            situation_factory or deps.build_situation_factory_fn(settings),
+            on_begin=self._begin_situation,
+            on_end=self._end_situation,
+            prerecorded_audio=prerecorded_audio,
+            confirmation_answers=confirmation_answers,
+        )
         # Replies, startup and tool requests wake the executor directly.
         # Keep a slow fallback for a coalesced/missed notification.
         node.create_timer(1.0, self._drain_dialogue)
+        node.create_timer(0.25, self._follow_fall_window)
         self._start_speech_inputs()
         # Keep spontaneous conversation opt-in while it is being stabilized.
         if node.declare_parameter('patrol_conversation_enabled', False).value:
@@ -274,6 +309,14 @@ class CommunicationNodeCore:
                 self._patrol_chat = RosPatrolConversation(self)
             except ImportError:
                 node.get_logger().warning('patrol_conversation_detector_unavailable')
+
+    def _watch_fall_check(self) -> Any:
+        return watch_fall_check(
+            self,
+            qos_profile_cls=self._deps.qos_profile_cls,
+            reliability_policy=self._deps.reliability_policy,
+            durability_policy=self._deps.durability_policy,
+        )
 
     def _start_speech_inputs(self) -> None:
         # Bringup discovers these endpoints before starting the microphone.
@@ -324,6 +367,8 @@ class CommunicationNodeCore:
             return False
         if self._closing or not node.context.ok():
             return False
+        if self.situation is not None and self.situation.active:
+            return False
         if self._prerecorded_audio and not audio_id:
             from malbut_agent_server.mission_audio import CATALOG, TEXT_IDS
             audio_id = TEXT_IDS.get(text, '')
@@ -357,6 +402,7 @@ class CommunicationNodeCore:
             not self.dialogue.ready
             or self.dialogue.startup_error
             or not self.dialogue.has_capacity()
+            or (self.situation is not None and self.situation.active)
         )
         status_cls = self._deps.speech_input_status_cls
         if message.state == status_cls.STARTED:
@@ -394,6 +440,29 @@ class CommunicationNodeCore:
             self, result, response_cls=self._deps.classify_addressee_srv.Response,
         )
 
+    def _begin_situation(self) -> None:
+        if self._patrol_chat is not None:
+            self._patrol_chat.end()
+        if self._fall_check is not None and self._fall_check.in_window():
+            self._in_fall_window = True
+        self._awaiting_reply = None
+        self._input_utterance_id = None
+        self.dialogue.suspend()
+        cancel_addressee_waiters(
+            self, unknown_decision=self._deps.classify_addressee_srv.Response.UNKNOWN,
+        )
+
+    def _end_situation(self) -> None:
+        # A failed question may be asked again: the window still holds the dialogue.
+        if not self._in_fall_window:
+            self.dialogue.resume()
+
+    def _follow_fall_window(self) -> None:
+        follow_fall_window(self)
+
+    def _answer_during_fall_check(self, utterance_id: str, text: str) -> None:
+        answer_during_fall_check(self, utterance_id, text)
+
     def _drain_preparations(self) -> None:
         drain_preparations(self)
 
@@ -417,6 +486,8 @@ class CommunicationNodeCore:
         if self._preparation is not None and self.dialogue is not None:
             self.dialogue.cancel_preparations()
             self._drain_preparations()
+        if self.situation is not None:
+            self.situation.close()
         cancel_addressee_waiters(
             self, unknown_decision=self._deps.classify_addressee_srv.Response.UNKNOWN,
         )
@@ -456,6 +527,8 @@ class CommunicationNodeCore:
                     if self._receipts is not None:
                         self._receipts.close()
                 finally:
+                    if self.situation is not None:
+                        self.situation.destroy()
                     if getattr(self, '_scene', None) is not None:
                         self._scene.close()
                     destroyed = base_destroy()

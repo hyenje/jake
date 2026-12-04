@@ -1,3 +1,4 @@
+import { listClosedFallIncidentsForRobot } from "../../../../../../db/fall-review";
 import { storeRobotState } from "../../../../../../db/robot-map";
 import { parseRobotState, readRobotJson } from "../../../../../robot-contract";
 import { noStore, unauthorized } from "../../../../../api-response";
@@ -19,7 +20,7 @@ export async function POST(request: Request) {
     const voiceProfile = await storeRobotState(device.deviceId, state, applied);
     const homecam = await homecamExchange(device.deviceId, body);
     return noStore({
-      accepted: true,
+      accepted: true, closedFallIncidents: await closedFallIncidents(device.deviceId),
       ...(voiceProfile ? { voiceProfile } : {}),
       ...(homecam ? { homecam } : {}),
     }, 202);
@@ -28,10 +29,16 @@ export async function POST(request: Request) {
   }
 }
 
+/** Incidents a member closed (처리 완료): the robot stops trying to check them. */
+async function closedFallIncidents(deviceId: string) {
+  // The state itself is saved; a fall-store failure must not fail the upload.
+  try { return await listClosedFallIncidentsForRobot(deviceId); } catch { return []; }
+}
+
 /**
  * The homecam's heartbeat rides on this upload (one web channel, 2026-10-12): the
- * reply is what POST /heartbeat answers, or its error and status. A homecam
- * failure never fails the saved state.
+ * reply is what POST /heartbeat answers, or its error and status. Like the closed
+ * incidents, a homecam failure never fails the saved state.
  */
 async function homecamExchange(deviceId: string, body: unknown) {
   if (!body || typeof body !== "object" || !Object.hasOwn(body, "homecam")) return null;

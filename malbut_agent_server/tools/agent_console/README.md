@@ -1,6 +1,6 @@
 # 통합 대화·장기기억 체험
 
-저장소 루트에서 실행한다. ROS나 실제 로봇 없이 대화, 이야기 기억과 모의 로봇을 체험한다.
+저장소 루트에서 실행한다. ROS나 실제 로봇 없이 대화, 이야기 기억, 모의 로봇과 낙상 확인을 체험한다.
 코드는 Git에 포함되며 DB와 음성 모델은 `.runtime`에 별도로 둔다.
 
 ## 텍스트로 시작
@@ -23,7 +23,8 @@ python3 -m venv .runtime/agent-console/venv
 시작할 때는 외부 날씨 API를 호출하지 않는다. 로봇 도구는 계속 모의 실행이다.
 
 다른 Python을 쓰려면 `MALBUT_AGENT_CONSOLE_PYTHON`에 해당 실행 파일 경로를 지정한다.
-런처는 `.runtime/agent-console/venv`를 우선 사용한다. 패키지를 자동 설치하거나 모델을 다운로드하지 않는다.
+런처는 `.runtime/agent-console/venv`를 우선 사용하고, 기존 Mac 체험용
+`.runtime/fall-voice-20260925/venv`가 있으면 재사용할 수 있다. 패키지를 자동 설치하거나 모델을 다운로드하지 않는다.
 
 ## 실제 대화와 이야기 기억
 
@@ -93,5 +94,5 @@ PYTHONPATH=malbut_agent_server .runtime/agent-console/venv/bin/python -m pytest 
 ```
 
 텍스트·기억·모의 로봇 검사는 기본 의존성만으로 실행한다. 선택 음성 의존성이 없으면 음성 검사는 건너뛴다.
-음성 패키지까지 설치한 환경에서는 `/checks`로 음성 연결 검사도 함께 실행한다.
+음성 패키지까지 설치한 환경에서는 `/checks`로 낙상 음성 연결 검사도 함께 실행한다.
 검사는 가상 대화와 임시 DB를 사용하며 외부 AI 호출이나 실제 로봇 동작을 하지 않는다.

@@ -34,6 +34,8 @@ def defaults():
         'MALBUT_SPEECH_RUNTIME', speech_cache / 'runtime')).expanduser()
     stt_build = Path(os.environ.get(
         'MALBUT_STT_BUILD_DIR', speech_cache / 'whisper-cpp-build')).expanduser()
+    pose_cache = cache_root / 'malbut_fall_pose'
+    pose_python = pose_cache / 'runtime/bin/python'
     values = {
         'start_hardware': 'true',
         'use_sim_time': 'false',
@@ -42,6 +44,21 @@ def defaults():
         'restore_pose': 'true',
         'web_panel': 'false',
         'perception': 'true',
+        'fall_monitor': 'auto',
+        'fall_config': os.environ.get('MALBUT_FALL_CONFIG', '/etc/malbut/fall_runtime.json'),
+        'fall_pose_model_path': os.environ.get(
+            'MALBUT_FALL_POSE_MODEL', str(cache / 'yolo26s-pose.onnx')),
+        # Apply measured thread tuning without extra deployment arguments.
+        # Auto uses CUDA when installed; CPU selection is logged explicitly.
+        'fall_pose_execution_provider': 'auto',
+        'fall_pose_intra_op_num_threads': '2',
+        'fall_pose_allow_spinning': 'false',
+        'fall_pose_opencv_num_threads': '1',
+        # One switch: the Pose floor height (bed or sofa is not a fall) and the
+        # monitor's map places use the same depth. On since 2026-10-08: person
+        # following already reads this depth/RGB pair as aligned on the robot and
+        # holds 0.6 m from a person with it (the fall approach stops 1 m away).
+        'fall_depth_aligned_to_rgb': 'true',
         'patrol_depth_aligned_to_rgb': 'true',
         'patrol_camera_image_rectified': 'false',
         # The supplied aligned driver retains the physical depth frame label
@@ -51,6 +68,29 @@ def defaults():
         'patrol_depth_scale_m': '0.001',
         'patrol_inspection_calibration_file': '',
         'patrol_inspection_analysis_timeout_s': '120.0',
+        'fall_depth_camera_info_topic': '/depth_cam/rgb0/camera_info',
+        # The camera mount measured against the floor on the robot (2026-10-09,
+        # twice: 11.5/11.6 cm, 1.6 degrees down, left side 1.6 degrees low). The
+        # model says 12.0 cm and level; Pose floor heights use these values and
+        # the monitor's map places are corrected by the difference.
+        'fall_camera_height_m': '0.116',
+        'fall_camera_pitch_rad': '0.028',
+        'fall_camera_roll_rad': '-0.028',
+        # Drive 1 m in front of an uncertain suspicion before asking. Needs the
+        # depth switch for map points; without a point it asks where it stands.
+        'fall_approach': 'true',
+        # A person seen from 1 m: move back to see the whole body and close
+        # without asking only when two Cloud looks a few seconds apart both say
+        # on a bed or chair, or standing (2026-10-11). On by default: the web
+        # starts Bringup with a fixed command, and anything short of two such
+        # looks still asks. Needs fall_approach.
+        'fall_full_view': 'true',
+        # The one fall check (SWM25-261): the Agent's fall rules decide every step and
+        # the fall monitor only reports, looks and writes. false: the earlier check,
+        # kept until the robot is checked (a same-time comparison, no rebuild).
+        'fall_flow': 'true',
+        'fall_pose_python_executable': os.environ.get(
+            'MALBUT_FALL_POSE_PYTHON', str(pose_python)),
         'speech': 'true',
         'speech_python_executable': str(speech_runtime / 'bin/python'),
         'stt_model_path': _default_stt_model_path(speech_cache),
@@ -104,7 +144,9 @@ def defaults():
         'on_demand_idle_timeout_s': '90.0',
         'on_demand_start_timeout_s': '45.0',
     }
-    values.update(patrol='true', autoslam='true', manual='true', homecam='auto')
+    values.update(patrol='true', autoslam='true', manual='true', homecam='auto',
+                  fall_manager_runtime_id='', fall_bridge_runtime_id='',
+                  fall_vlm_runtime_id='')
     return values
 
 
@@ -113,7 +155,7 @@ def declarations(names):
     return [DeclareLaunchArgument(
         name, default_value=values[name],
         choices=(['true', 'false'] if values[name] in ('true', 'false') else
-                 ['auto', 'true', 'false'] if name == 'homecam' else None),
+                 ['auto', 'true', 'false'] if name in ('homecam', 'fall_monitor') else None),
     ) for name in names]
 
 

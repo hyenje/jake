@@ -19,6 +19,7 @@
 
 #include "homecam_media_agent/build_features.hpp"
 #include "homecam_media_agent/config.hpp"
+#include "homecam_media_agent/fall_settings_bridge.hpp"
 #include "homecam_media_agent/heartbeat_client.hpp"
 #include "homecam_media_agent/kvs_transport.hpp"
 #include "homecam_media_agent/pipeline_builder.hpp"
@@ -283,6 +284,26 @@ public:
       trim_trailing_slashes(config_.backend_url), config_.device_id, token);
     desired_state_confirmed_ = config_.backend_url.empty();
     web_talk_client_ = create_client<WebTalkControl>("/malbut/speech/web_talk_control");
+    rcl_interfaces::msg::ParameterDescriptor readonly;
+    readonly.read_only = true;
+    const auto bridge_id = declare_parameter<std::string>("fall_bridge_runtime_id", "", readonly);
+    const auto manager_id = declare_parameter<std::string>("fall_manager_runtime_id", "", readonly);
+    const auto vlm_id = declare_parameter<std::string>("fall_vlm_runtime_id", "", readonly);
+    if (!bridge_id.empty() || !manager_id.empty() || !vlm_id.empty()) {
+      fall_bridge_ = std::make_unique<FallSettingsBridge>(
+        bridge_id, manager_id, vlm_id, steady_now_ns() / 1e9);
+      const auto qos = rclcpp::QoS(1).reliable().transient_local();
+      fall_snapshots_ = create_publisher<FallSettingsBridge::Snapshot>(
+        "/malbut/falls/settings/snapshot", qos);
+      fall_reports_ = create_subscription<FallSettingsBridge::Report>(
+        "/malbut/falls/settings/report", qos,
+        [this](const FallSettingsBridge::Report::ConstSharedPtr report) {
+          if (fall_bridge_->accept_report(*report, steady_now_ns() / 1e9)) {
+            publish_heartbeat();
+          }
+        });
+      fall_snapshots_->publish(fall_bridge_->snapshot());
+    }
     transport_ = make_kvs_transport();
     storage_transport_ = make_kvs_transport();
 #if HOMECAM_HAVE_GSTREAMER
@@ -334,14 +355,10 @@ public:
     monitoring_publisher_ = create_publisher<std_msgs::msg::Bool>(
       "/homecam/monitoring_enabled",
       rclcpp::QoS(1).reliable().transient_local());
-    camera_enabled_publisher_ = create_publisher<std_msgs::msg::Bool>(
-      "/homecam/camera_enabled",
-      rclcpp::QoS(1).reliable().transient_local());
     storage_session_publisher_ = create_publisher<std_msgs::msg::String>(
       "/homecam/storage_session_id",
       rclcpp::QoS(1).reliable().transient_local());
     publish_monitoring_state();
-    publish_camera_enabled_state();
     publish_storage_session_id();
 
     heartbeat_timer_ = create_wall_timer(
@@ -2253,6 +2270,9 @@ private:
     status.stream_mode =
       transport_running ? active_stream_mode_ : "idle";
     status.frames_received = frames_received_.load();
+    if (fall_bridge_) {
+      status.fall_settings_report = fall_bridge_->report_payload(steady_now_ns() / 1e9);
+    }
     if (!talk_lease_id_.empty()) {
       status.talk_report = {{"leaseId", talk_lease_id_},
         {"ready", steady_now_ns() + 500000000 < ptt_allowed_until_ns_.load()}};
@@ -2378,6 +2398,10 @@ private:
     // Answers and local timeouts are both in steady time; keep them in order.
     outcome.observed_at = std::max(outcome.observed_at, last_heartbeat_observed_at_);
     last_heartbeat_observed_at_ = outcome.observed_at;
+    if (fall_bridge_) {
+      fall_snapshots_->publish(fall_bridge_->update(
+        outcome.desired, outcome.failure_code, outcome.observed_at));
+    }
     if (!outcome.success) {
       RCLCPP_WARN_THROTTLE(
         get_logger(), *get_clock(), 10000,
@@ -2549,9 +2573,6 @@ private:
       // Force a fresh backend snapshot even when only microphone state changed.
       active_session_expires_at_ms_ = 0;
     }
-    if (camera_changed || first_confirmed_state) {
-      publish_camera_enabled_state();
-    }
     if (detector_state_may_have_changed) {
       publish_monitoring_state();
     }
@@ -2570,13 +2591,6 @@ private:
     message.data =
       detector_monitoring_enabled(config_, desired_state_confirmed_);
     monitoring_publisher_->publish(message);
-  }
-
-  void publish_camera_enabled_state()
-  {
-    std_msgs::msg::Bool message;
-    message.data = config_.camera_enabled;
-    camera_enabled_publisher_->publish(message);
   }
 
   void publish_storage_session_id()
@@ -2605,6 +2619,9 @@ private:
   double last_heartbeat_timeout_at_{0};
   double last_heartbeat_observed_at_{0};
   std::deque<HeartbeatOutcome> heartbeat_outcomes_;
+  std::unique_ptr<FallSettingsBridge> fall_bridge_;
+  rclcpp::Publisher<FallSettingsBridge::Snapshot>::SharedPtr fall_snapshots_;
+  rclcpp::Subscription<FallSettingsBridge::Report>::SharedPtr fall_reports_;
   std::unique_ptr<DeviceSessionClient> session_client_;
   std::unique_ptr<KvsTransport> transport_;
   std::unique_ptr<KvsTransport> storage_transport_;
@@ -2671,7 +2688,6 @@ private:
     camera_info_subscription_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_subscription_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr monitoring_publisher_;
-  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr camera_enabled_publisher_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr
     storage_session_publisher_;
   rclcpp::TimerBase::SharedPtr heartbeat_timer_;

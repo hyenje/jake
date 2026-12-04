@@ -28,7 +28,7 @@ cloud launch에는 cloud bridge만 있고, 관리자·음성은 robot Bringup과
 - 취소: 기존 `cancel_voice_mission` 도구에서 표준 `CancelGoal`을 사용한다.
   음성 접수 대기 Goal과 관측된 전면 작업(대기·중단 포함)을 취소하고 배경 작업은 유지한다.
 - 홈캠 정보: Agent의 API 클라이언트가 기존 인증·소유자 위임으로
-  상태·감지 기록·녹화 메타데이터를 조회한다. Manager를 통하지 않는다.
+  상태·감지 기록·녹화 메타데이터·낙상 기록을 조회한다. Manager를 통하지 않는다.
   `HOMECAM_BACKEND_URL`과 `HOMECAM_DEVICE_TOKEN_FILE`이 있을 때만 도구를 제공한다.
 
 Bringup 시작·지도 선택·위치 보정을 실행 명령 뒤에 숨겨서 자동으로 이어서 수행하지 않는다.
@@ -456,6 +456,61 @@ PYTHONPATH=. python3 -m malbut_agent_server.eval_runner \
   --progress
 ```
 
+## 홈캠 VLM 평가
+
+VLM 비교는 모델 호출과 오프라인 채점을 분리한다. 고정 프롬프트와 공통
+로컬 검증 계약으로 만든 prediction JSONL을 입력하면 낙상 Recall/FPR, 대상·사건,
+시간 구간, 위험도, 캘리브레이션, 지연, 비용을 같은 기준으로 계산한다.
+임의 가중 점수는 만들지 않고 hard gate와 동일 프로토콜 내 Pareto
+frontier를 보고한다.
+
+후보는 `MALBUT_VLM_PROVIDER`만 바꿔 교체한다. 현재 `nova`, `gemini`,
+`qwen`, `openai_compatible` 어댑터가 같은 요청·응답 계약을 구현한다.
+공급자별 기본 모델·리전은 코드에 고정하며, 명시적으로 덮어쓸 때만
+`MALBUT_VLM_MODEL`과 `MALBUT_VLM_REGION`을 함께 설정한다. Qwen 싱가포르는
+JSON Object로 생성한 뒤 공통 스키마를 로컬에서 검증한다.
+파인튜닝 가중치는 사용하지 않으며, C0(영상), C1(+YOLO),
+C2(+Aurora RGB-D 요약·로봇 이동) 컨텍스트를 분리해 비교한다.
+
+실제 API 호출 전에는 정답 manifest와 별도의 관측 sidecar를 검증한다.
+`--execute`가 없으면 네트워크 호출이나 과금이 발생하지 않는다.
+
+```bash
+MALBUT_VLM_PROVIDER=nova \
+PYTHONPATH=. python3 -m malbut_agent_server.vlm_inference_runner \
+  --manifest /secure/eval/manifest.jsonl \
+  --observations /secure/eval/observations.jsonl
+```
+
+검증 후 `--execute`를 명시해 prediction을 생성한다.
+
+```bash
+MALBUT_VLM_PROVIDER=nova \
+PYTHONPATH=. python3 -m malbut_agent_server.vlm_inference_runner \
+  --manifest /secure/eval/manifest.jsonl \
+  --observations /secure/eval/observations.jsonl \
+  --output /secure/eval/nova-2-lite.jsonl \
+  --repetitions 3 \
+  --context-variant C2 \
+  --execute
+```
+
+자격 증명 없는 샘플 실행은 다음과 같다.
+
+```bash
+PYTHONPATH=. python3 -m malbut_agent_server.vlm_eval_runner \
+  --manifest malbut_agent_server/data/vlm_eval_pilot_sample.jsonl \
+  --predictions malbut_agent_server/data/vlm_eval_predictions_sample.jsonl \
+  --prices malbut_agent_server/data/vlm_eval_prices_sample.json \
+  --gates malbut_agent_server/data/vlm_eval_gates_sample.json \
+  --traffic-profile malbut_agent_server/data/vlm_eval_traffic_sample.json \
+  --output /tmp/malbut-vlm-eval.json
+```
+
+실제 영상 평가 형식과 종료 코드, 개인정보 처리 규칙은
+[홈캠 VLM 평가 하네스 문서](docs/evaluations/VLM_EVALUATION_HARNESS.md)에
+정리되어 있다.
+
 ## 대화 명세 구현
 
 [대화 처리 명세](docs/conversation.md)의 기본 운영 경로는 OpenAI 음성 대화다.
@@ -561,6 +616,8 @@ abstain한 요청도 기존 범용 체인을 사용한다. 명시적인 역할 m
 - [SWM25-152 역할별 OpenAI 모델 설정](docs/jira/SWM25-152_ROLE_MODEL_CONFIGURATION.md)
 - [SWM25-72 OpenAI baseline 평가](docs/evaluations/SWM25-72_OPENAI_EVALUATION_2026-08-05.md)
 - [SWM25-72 OpenAI post-fix parity 평가](docs/evaluations/SWM25-72_OPENAI_POSTFIX_PARITY_EVALUATION_2026-08-05.md)
+- [홈캠 VLM 평가 하네스](docs/evaluations/VLM_EVALUATION_HARNESS.md)
+- [RGB-D 낙상 확인 요구사항](docs/evaluations/FALL_DETECTION_VLM_REQUIREMENTS.md)
 
 다중 프로세스 분산 잠금, Tool query cache의 재시작 후 보존, 주기적 만료
 sweeper, 독립 provider 장애 fallback과 ROS 2 대화 bridge는 이 MVP의 운영
@@ -608,6 +665,10 @@ Agent의 수신 기록이 만들어졌다는 의미다. Topic 발행만으로 �
 
 ## STT · Agent 대화 · Manager · TTS 연결
 
+Manager에서 시작하는 이상 상황 확인 대화는 [대화 명세](docs/fall/agent_fall_interaction.md)와
+[구현·실행 조건](docs/fall/agent_fall_implementation.md)을 따른다. 낙상 확인은
+`/malbut/agent/confirm_situation` Action으로 받고, 최종 판단 두 필드만 반환한다.
+
 `agent_communication`은 STT 최종 발화를 기존 대화 처리에 전달하고, 생성한
 응답을 Manager의 발화 Topic으로 보내는 실행 모드다. 같은 대화 DB와 `--user-id`를
 사용하면 재시작 후에도 마지막 완료 발화로부터 1시간 기준으로 세션을 재개한다.
@@ -653,7 +714,9 @@ Agent는 발행할 때마다 고유한 `playback_id`를 지정한다. TTS 재생
 두 Topic은 `RELIABLE`, `VOLATILE`, `KEEP_LAST`, depth `10`을 사용한다.
 발화는 Manager의 별도 중재 경로를 사용하며 문장마다 일반 미션을 만들지 않는다.
 Manager는 `/malbut/tts/request`로 전달하고 STT·Agent의 재생 제어도 중계한다.
-`accepted`는 접수이고 `finished`만 정상 재생 완료다.
+`accepted`는 접수이고 `finished`만 정상 재생 완료다. 낙상 확인 발화에는
+하위 Action UUID인 `owner_goal_id`를 넣어 기존 `SPEAKER` 소유권을 사용한다.
+마무리 문장 접수 후 판단 결과를 반환하므로 결과 전달과 재생 완료는 별개다.
 자세한 정책은 [Manager 발화 실행](../malbut_system_manager/README.md#발화-실행)을 따른다.
 `tts_receiver`는 공개 요청을 로그로 관찰하는 도구이며 합성·재생·Manager 접수를 보장하지 않는다.
 

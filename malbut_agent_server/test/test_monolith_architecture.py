@@ -76,7 +76,9 @@ def _assert_acyclic_package(
         ('personal_memory_store', 'malbut_agent_server.personal_memory', 4),
         ('story_store', 'malbut_agent_server.story_runtime_store', 5),
         ('providers/openai', 'malbut_agent_server.providers.openai_responses', 4),
-        ('communication', 'malbut_agent_server.ros_communication', 4),
+        ('communication', 'malbut_agent_server.ros_communication', 6),
+        ('application/cloud_fall', 'malbut_agent_server.application.cloud_fall_monitor', 7),
+        ('application/fall_sensor', 'malbut_agent_server.application.fall_flow_sensor', 3),
         ('dialogue', 'malbut_agent_server.speech_dialogue', 3),
     ],
 )
@@ -250,6 +252,7 @@ def _node_loc(path: Path, name: str, *, is_class: bool = False) -> int:
 def test_decomposed_runtime_facades_preserve_exports_and_stay_bounded() -> None:
     """Decomposed runtime facades keep public/test seams and prevent monolith regrowth."""
     from malbut_agent_server import ros_communication, speech_dialogue
+    from malbut_agent_server.application import cloud_fall_monitor, fall_flow_sensor
     from malbut_agent_server.providers import openai_responses
 
     expected_exports = {
@@ -285,6 +288,28 @@ def test_decomposed_runtime_facades_preserve_exports_and_stay_bounded() -> None:
             'dialogue_settings_from_args',
             'main',
             'read_commands',
+            'run_with_fall_rules',
+            'spin_fall_rules',
+        },
+        cloud_fall_monitor: {
+            'APPROACH_OUTCOMES',
+            'CLEARED_PLACE_MAX_S',
+            'CloudAnalysisStatus',
+            'CloudFallMonitor',
+            'GUARD_FAILURES',
+            'PersonCheck',
+            'RUNTIME_CLOUD_BLOCKS',
+            '_inside',
+            'associate_timed_finding',
+        },
+        fall_flow_sensor: {
+            'AnalysisStatus',
+            'FallFlowSensor',
+            'FlowIncident',
+            'GUARD_REASONS',
+            'Look',
+            'Photo',
+            'RUNTIME_CLOUD_BLOCKS',
         },
         speech_dialogue: {
             'DialogueWorker',
@@ -306,6 +331,9 @@ def test_decomposed_runtime_facades_preserve_exports_and_stay_bounded() -> None:
         assert not missing, f'{module.__name__} missing exports: {sorted(missing)}'
 
     assert _node_loc(
+        _PACKAGE_ROOT / 'application/cloud_fall_monitor.py', 'CloudFallMonitor', is_class=True,
+    ) <= 700
+    assert _node_loc(
         _PACKAGE_ROOT / 'providers/openai_responses.py', 'OpenAIResponsesProvider', is_class=True,
     ) <= 550
     assert _node_loc(
@@ -315,8 +343,14 @@ def test_decomposed_runtime_facades_preserve_exports_and_stay_bounded() -> None:
         _PACKAGE_ROOT / 'ros_communication.py', 'create_communication_node',
     ) <= 150
     assert _node_loc(
+        _PACKAGE_ROOT / 'application/fall_flow_sensor.py', 'FallFlowSensor', is_class=True,
+    ) <= 600
+    assert _node_loc(
         _PACKAGE_ROOT / 'speech_dialogue.py', 'DialogueWorker', is_class=True,
     ) <= 650
+    assert _node_loc(
+        _PACKAGE_ROOT / 'vlm_eval_metrics.py', '_summarize_configuration',
+    ) <= 150
 
 
 def test_reply_speaker_reads_prepared_hint_at_publish_time() -> None:

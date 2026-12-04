@@ -165,7 +165,6 @@ test("keeps device credentials scoped to KVS channels and streams", () => {
   assert.match(policies, /kinesisvideo:JoinStorageSessionAsViewer/);
   assert.match(policies, /kinesisvideo:GetHLSStreamingSessionURL/);
   assert.match(policies, /kinesisvideo:PutMedia/);
-  assert.doesNotMatch(policies, /kinesisvideo:GetImages/);
   assert.doesNotMatch(policies, /"Resource":"\*"[^}]*kinesisvideo:/);
 });
 
@@ -177,7 +176,7 @@ test("uses HTTPS, no-echo bootstrap inputs, and server-side secrets", () => {
     Protocol: "HTTPS",
   });
   template.hasResourceProperties("AWS::Lambda::Url", { AuthType: "NONE" });
-  // +1: fall-key-encryption-secret (per-robot service keys at rest).
+  // +1: fall-key-encryption-secret (per-robot Cloud VLM keys at rest).
   template.resourceCountIs("AWS::SecretsManager::Secret", 11);
   template.hasResourceProperties("AWS::SecretsManager::Secret", {
     Name: "malbut-homecam-dev/fall-key-encryption-secret",
