@@ -224,7 +224,9 @@ def test_on_demand_patrol_is_offered_even_before_status_arrives():
     snapshot = PanelData().snapshot()
     snapshot['runtime'].update(state='READY', mode='navigation', ready=True)
     snapshot['patrol'] = None
-    snapshot['servers'] = {'manager': True, 'autoslam': True, 'follow_person': True, 'patrol': True}
+    snapshot['servers'] = {
+        'manager': True, 'autoslam': True, 'follow_person': True, 'patrol': True,
+    }
     info = {'active': True, 'pose': {'x': 0, 'y': 0, 'yaw': 0}}
     assert state_payload(snapshot, info, [])['driveMode']['detail'][
         'available_modes'] == ['patrol', 'person_following']

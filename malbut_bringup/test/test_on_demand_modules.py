@@ -1,11 +1,9 @@
 """Verify on-demand module supervision and cv2-free runtime paths without ROS."""
 
-from array import array
 import json
 import signal
 import subprocess
 import sys
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest

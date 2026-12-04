@@ -1,4 +1,5 @@
-"""On-demand ROS 2 module subprocess supervision for RuntimeControl.
+"""
+On-demand ROS 2 module subprocess supervision for RuntimeControl.
 
 Optional heavy modules (tracking, patrol, autoslam) can be deferred at startup
 and spawned only when a mission actually requests their capability, then
