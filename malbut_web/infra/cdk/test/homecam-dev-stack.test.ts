@@ -121,7 +121,7 @@ test("builds only an exact ARM64 Git commit into the scoped ECR repository", () 
   assert.ok(project);
   const buildSpec = JSON.stringify(project.Properties?.Source?.BuildSpec);
   assert.match(buildSpec, /\^\[0-9a-f\]\{40\}\$/);
-  assert.match(buildSpec, /hyenje\/jake\.git/);
+  assert.match(buildSpec, /SWM-malbut\/malbut\.git/);
   assert.match(buildSpec, /--platform linux\/arm64/);
   assert.match(buildSpec, /Architecture/);
   assert.doesNotMatch(buildSpec, /GIT_URL|REPOSITORY_URI/);
@@ -283,6 +283,7 @@ test("prepare preserves the deployed ALB auth resources and task contract", () =
     "/api/device/v1/heartbeat",
     "/api/device/v1/events",
     "/api/device/v1/event-clips/*",
+    "/api/device/v1/robot/demo",
     "/api/device/v1/robot/state",
     "/api/device/v1/robot/map",
     "/api/device/v1/robot/commands",

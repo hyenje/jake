@@ -50,8 +50,8 @@ def _aligned_png(png, width, height, rotation):
         float(cosine), float(sine), float(inv_offset[0]),
         float(-sine), float(cosine), float(inv_offset[1]),
     )
-    transform_affine = getattr(getattr(Image, 'Transform', Image), 'AFFINE')
-    resample_nearest = getattr(getattr(Image, 'Resampling', Image), 'NEAREST')
+    transform_affine = getattr(Image, 'Transform', Image).AFFINE
+    resample_nearest = getattr(Image, 'Resampling', Image).NEAREST
     rotated_img = image.transform(
         (int(new_width), int(new_height)),
         transform_affine,

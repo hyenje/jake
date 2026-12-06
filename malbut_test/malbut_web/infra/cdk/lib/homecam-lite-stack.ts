@@ -28,6 +28,10 @@ export interface HomecamLiteStackProps extends StackProps {
   readonly deviceIds: string[];
   readonly containerImageTag: string;
   readonly instanceType?: string;
+  readonly projectName?: string;
+  readonly gitRepositoryUrl?: string;
+  readonly defaultRecordName?: string;
+  readonly redirectRecordNames?: string[];
 }
 
 type DeviceResources = {
@@ -38,8 +42,11 @@ type DeviceResources = {
 };
 
 const DEVICE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const PROJECT_NAME_PATTERN = /^[a-z][a-z0-9-]{1,24}$/;
+const RECORD_NAME_PATTERN = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const WEBRTC_INPUT_MEDIA_TAG = "video-h264_audio-opus";
 const KVS_ARCHIVE_MEDIA_TYPE = "video/h264,audio/aac";
+const DEFAULT_GIT_REPOSITORY_URL = "https://github.com/SWM-malbut/malbut.git";
 
 /**
  * Low-cost single-EC2 stack: replaces ECS Fargate + RDS + ALB + Secrets Manager
@@ -61,8 +68,28 @@ export class HomecamLiteStack extends Stack {
       throw new Error("deviceIds must be unique valid homecam device identifiers");
     }
 
-    const prefix = `jake-homecam-${props.stage}`;
-    Tags.of(this).add("Project", "jake-homecam");
+    const projectName = props.projectName ?? "malbut-homecam";
+    if (!PROJECT_NAME_PATTERN.test(projectName)) {
+      throw new Error("projectName must be 2-25 lowercase letters, numbers, or hyphens");
+    }
+    const gitRepositoryUrl = props.gitRepositoryUrl ?? DEFAULT_GIT_REPOSITORY_URL;
+    if (!/^https:\/\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=-]+$/.test(gitRepositoryUrl)) {
+      throw new Error("gitRepositoryUrl must be a valid HTTPS git URL");
+    }
+    const defaultRecordName = props.defaultRecordName ?? "malbut";
+    if (!RECORD_NAME_PATTERN.test(defaultRecordName)) {
+      throw new Error("defaultRecordName must be a valid DNS subdomain label");
+    }
+    const redirectRecordNames = props.redirectRecordNames ?? [];
+    if (
+      new Set(redirectRecordNames).size !== redirectRecordNames.length ||
+      redirectRecordNames.some((name) => !RECORD_NAME_PATTERN.test(name))
+    ) {
+      throw new Error("redirectRecordNames must be unique valid DNS subdomain labels");
+    }
+
+    const prefix = `${projectName}-${props.stage}`;
+    Tags.of(this).add("Project", projectName);
     Tags.of(this).add("Environment", props.stage);
     Tags.of(this).add("ManagedBy", "aws-cdk");
 
@@ -77,8 +104,8 @@ export class HomecamLiteStack extends Stack {
     });
     const recordNameParam = new CfnParameter(this, "RecordName", {
       type: "String",
-      description: "Subdomain record name (e.g. jake)",
-      default: "jake",
+      description: "Subdomain record name (e.g. malbut or jake)",
+      default: defaultRecordName,
     });
     const existingUserPoolIdParam = new CfnParameter(this, "ExistingUserPoolId", {
       type: "String",
@@ -372,7 +399,7 @@ export class HomecamLiteStack extends Stack {
     ]);
     const imageBuilder = new codebuild.Project(this, "ImageBuilder", {
       projectName: `${prefix}-image-builder`,
-      description: "On-demand ARM64 builder for Jake homecam web image",
+      description: `On-demand ARM64 builder for ${projectName} web image`,
       buildSpec: codebuild.BuildSpec.fromObjectToYaml({
         version: "0.2",
         phases: {
@@ -383,7 +410,7 @@ export class HomecamLiteStack extends Stack {
             commands: [
               "printf '%s' \"$GIT_SHA\" | grep -Eq '^[0-9a-f]{40}$'",
               "git init /tmp/malbut-source",
-              "git -C /tmp/malbut-source remote add origin https://github.com/hyenje/jake.git",
+              `git -C /tmp/malbut-source remote add origin ${gitRepositoryUrl}`,
               "git -C /tmp/malbut-source fetch --depth=1 origin \"$GIT_SHA\"",
               "git -C /tmp/malbut-source checkout --detach FETCH_HEAD",
               "test \"$(git -C /tmp/malbut-source rev-parse HEAD)\" = \"$GIT_SHA\"",
@@ -455,14 +482,14 @@ export class HomecamLiteStack extends Stack {
       "set -euxo pipefail",
       // 1. Add 2 GiB swap so 1 GiB RAM (t4g.micro) runs Postgres + Next.js + Caddy smoothly.
       "if [ ! -f /swapfile ]; then fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab; fi",
-      "sysctl -w vm.swappiness=20 && echo 'vm.swappiness=20' > /etc/sysctl.d/99-jake-swap.conf",
+      "sysctl -w vm.swappiness=20 && echo 'vm.swappiness=20' > /etc/sysctl.d/99-homecam-swap.conf",
       // 2. Install Docker + Compose v2 plugin on AL2023 ARM64.
       "dnf install -y docker cronie",
       "systemctl enable --now docker crond",
       "mkdir -p /usr/local/lib/docker/cli-plugins",
       "curl -fsSL https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-aarch64 -o /usr/local/lib/docker/cli-plugins/docker-compose",
       "chmod +x /usr/local/lib/docker/cli-plugins/docker-compose",
-      "mkdir -p /opt/jake/pgdata /opt/jake/caddy_data /opt/jake/caddy_config && chmod 700 /opt/jake",
+      "mkdir -p /opt/homecam/pgdata /opt/homecam/caddy_data /opt/homecam/caddy_config && chmod 700 /opt/homecam",
     );
 
     const launchTemplate = new ec2.CfnLaunchTemplate(this, "WebHostLaunchTemplate", {
@@ -497,7 +524,7 @@ export class HomecamLiteStack extends Stack {
             resourceType: "instance",
             tags: [
               { key: "Name", value: `${prefix}-host` },
-              { key: "Project", value: "jake-homecam" },
+              { key: "Project", value: projectName },
             ],
           },
         ],
@@ -529,6 +556,15 @@ export class HomecamLiteStack extends Stack {
       target: route53.RecordTarget.fromIpAddresses(eip.ref),
       ttl: Duration.minutes(5),
     });
+    for (const aliasRecord of redirectRecordNames) {
+      const safeId = aliasRecord.replace(/[^A-Za-z0-9]/g, "");
+      new route53.ARecord(this, `RedirectDnsRecord${safeId}`, {
+        zone: parentZone,
+        recordName: aliasRecord,
+        target: route53.RecordTarget.fromIpAddresses(eip.ref),
+        ttl: Duration.minutes(5),
+      });
+    }
 
     new CfnOutput(this, "HomecamUrl", { value: publicOrigin });
     new CfnOutput(this, "HostInstanceId", { value: instance.ref });
