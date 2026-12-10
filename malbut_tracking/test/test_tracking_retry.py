@@ -1,6 +1,7 @@
 """Check bounded retry backoff with real policy methods and no motion server."""
 
 from concurrent.futures import Future
+import math
 from types import MethodType, SimpleNamespace
 from unittest.mock import Mock
 
@@ -21,6 +22,8 @@ def _follower():
         'observation_loss_debounce_s': 0.75,
         'sensor_transform_queue_timeout_s': 0.30,
         'approach_prediction_horizon_s': 0.75,
+        'camera_horizontal_fov_rad': 1.29,
+        'alignment_angle_tolerance_rad': 0.1,
         'approach_speed_threshold_mps': 0.10,
         'goal_initial_pullback_m': 0.0,
     }
@@ -446,6 +449,41 @@ def test_same_direction_keeps_current_motion_and_inflight_plan(monkeypatch):
     node._path_planner.cancel.assert_not_called()
     node._nav2.cancel.assert_not_called()
     node._request_tracking_path.assert_not_called()
+
+
+@pytest.mark.parametrize('x,y', [(-2.0, 0.2), (0.0, -0.4), (-0.4, 0.0)])
+def test_measured_lidar_target_at_the_side_or_back_turns_before_translation(monkeypatch, x, y):
+    node, _ = _cadence_follower(monkeypatch)
+    node._tracking_source = 'lidar'
+    target = Point2D(x, y)
+    for yaw in (0.0, 0.0, math.atan2(y, x)):
+        node._robot_pose.return_value = (Point2D(0, 0), yaw)
+        node._apply_tracking_motion(Point2D(0, 0), target, 20.0, source_stamp_ns=20_000_000_000)
+        if yaw == 0.0:
+            assert node._last_motion_command == FollowCommand.ALIGN
+            node._align_with_target.assert_called_with(math.atan2(y, x))
+            node._request_retreat.assert_not_called()
+            node._request_tracking_path.assert_not_called()
+    if x == -2.0:
+        node._request_tracking_path.assert_called_once()
+    else:
+        node._request_retreat.assert_called_once()
+
+
+@pytest.mark.parametrize('angle', [-80, -60, -45, 45, 60, 80])
+def test_lidar_turns_at_camera_edge_then_resumes_following(monkeypatch, angle):
+    node, _ = _cadence_follower(monkeypatch)
+    node._settings = FollowSettings(0.6, 0.2, 0.1, 0.75)
+    node._tracking_source = 'lidar'
+    side, yaw = math.copysign(1, angle), math.radians(angle)
+    robot, target = Point2D(0, 0), Point2D(math.cos(yaw), math.sin(yaw))
+    for heading, command in ((0, FollowCommand.ALIGN),
+                             (yaw - side * 0.61, FollowCommand.ALIGN),
+                             (yaw - side * 0.52, FollowCommand.NAVIGATE)):
+        node._robot_pose.return_value = (robot, heading)
+        node._apply_tracking_motion(robot, target, 20.0, source_stamp_ns=20_000_000_000)
+        assert node._last_motion_command == command
+    node._request_tracking_path.assert_called_once()
 
 
 def test_bearing_only_close_observation_stops_an_existing_retreat(monkeypatch):

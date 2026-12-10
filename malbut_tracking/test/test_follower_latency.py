@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 from geometry_msgs.msg import PoseStamped, TransformStamped
 from malbut_interfaces.action import FollowPerson
-from malbut_interfaces.msg import LidarClusterArray
+from malbut_interfaces.msg import LidarCluster, LidarClusterArray
 import pytest
 import rclpy
 from rclpy.context import Context
@@ -14,6 +14,7 @@ from std_msgs.msg import String
 from tf2_ros import Buffer, TransformException
 from vision_msgs.msg import Detection3D, Detection3DArray, ObjectHypothesisWithPose
 
+from malbut_tracking.costmap_tracking import ObstacleCluster, ObstacleTargetTracker
 from malbut_tracking.geometry import Point2D
 from malbut_tracking.person_follower_node import FollowState, PersonFollowerNode
 
@@ -40,17 +41,22 @@ def test_blank_map_state_only_resets_tracks_when_map_source_changes():
 def _follower():
     parameters = {
         'minimum_confidence': 0.2,
-        'acquisition_minimum_confidence': 0.5,
+        'acquisition_minimum_confidence': 0.45,
         'camera_label_gate_m': 0.4,
+        'camera_negative_evidence_frames': 2,
+        'camera_reassociation_gate_m': 0.85,
         'maximum_person_speed_mps': 2.0,
         'lidar_reassociation_max_distance_m': 1.5,
         'prediction_horizon_s': 0.4,
         'observation_loss_debounce_s': 0.75,
         'visible_target_forget_s': 3.0,
+        'bearing_unknown_hold_s': 1.0,
         'sensor_transform_queue_timeout_s': 0.30,
         'camera_lidar_fusion_freshness_s': 0.40,
         'camera_lidar_extent_padding_m': 0.15,
         'camera_lidar_range_gate_m': 1.0,
+        'dynamic_rebind_minimum_speed_mps': 0.1,
+        'lidar_candidate_gate_m': 0.7,
     }
     follower = SimpleNamespace(
         _global_frame='map', _odometry_frame='odom', _robot_frame='base',
@@ -287,7 +293,7 @@ def test_old_lidar_frame_is_rejected_before_tracker_and_motion_updates():
     (False, True, FollowPerson.Goal.VISIBLE_PERSON, False),
     (False, False, FollowPerson.Goal.REGISTERED_PERSON, True),
 ])
-def test_visible_person_continues_only_the_existing_lidar_track(local_only, observed, mode, guess):
+def test_visible_person_never_guesses_without_a_target_region(local_only, observed, mode, guess):
     follower = _follower()
     label = SimpleNamespace(track=SimpleNamespace(confirmed=True))
     follower._local_only = local_only
@@ -308,6 +314,7 @@ def test_visible_person_continues_only_the_existing_lidar_track(local_only, obse
 
     PersonFollowerNode._on_lidar_clusters(follower, message)
 
+    follower._obstacle_tracker.handoff_walking_target.assert_not_called()
     if not guess:
         follower._rebind_unique_moving_lidar_target.assert_not_called()
         follower._bind_predicted_lidar_target.assert_not_called()
@@ -318,6 +325,94 @@ def test_visible_person_continues_only_the_existing_lidar_track(local_only, obse
             label, 20_000_000_000, allow_camera_negative_rebind=guess)
     else:
         follower._accept_lidar_continuation.assert_not_called()
+
+
+@pytest.mark.parametrize('local_only', [True, False])
+def test_visible_handoff_reaches_normal_lidar_control_without_overriding_rgb(local_only):
+    follower = _follower()
+    follower._local_only = local_only
+    follower._tracking_source = 'lidar'
+    follower._last_camera_seen_s = 18.0
+    follower._fresh_precise_camera_position = Mock(return_value=None)
+    tracker = follower._obstacle_tracker = ObstacleTargetTracker()
+    for i in range(11):
+        x = 1.0 + 0.04 * i
+        tracker.update([ObstacleCluster(Point2D(x, y), 6, 0.08) for y in (-0.15, 0.15)],
+                       19.0 + i / 10)
+    old = tracker.bind('person-1', Point2D(1.4, -0.15), 'camera-id')
+    follower._lidar_candidate_center = lambda stamp: tracker.predict_target(stamp, 0.4)
+    follower._accept_lidar_proximity = Mock(return_value=False)
+    follower._accept_lidar_continuation = Mock()
+    follower._publish_track_markers = Mock()
+    for i in range(1, 7):
+        message = LidarClusterArray()
+        message.header.frame_id = 'map'
+        message.header.stamp.sec = 20
+        message.header.stamp.nanosec = i * 100_000_000
+        leg = LidarCluster(point_count=3, extent_m=0.08)
+        leg.position.x, leg.position.y = 1.4 + 0.04 * i, 0.15
+        message.clusters = [leg]
+        follower._now_seconds.return_value = 20 + i / 10
+        PersonFollowerNode._on_lidar_clusters(follower, message)
+        label = tracker.target
+        assert label.label == old.label and label.track.track_id != old.track.track_id
+        assert label.track.misses == 0
+        follower._accept_lidar_continuation.assert_called_with(
+            label, 20_000_000_000 + message.header.stamp.nanosec,
+            allow_camera_negative_rebind=False)
+    assert follower._accept_lidar_continuation.call_count == 6
+
+
+@pytest.mark.parametrize('local_only', [False, True])
+@pytest.mark.parametrize('offsets, binds', [([0.0], True), ([-0.15, 0.15], False)])
+def test_last_metric_camera_frame_can_label_a_later_unique_scan(local_only, offsets, binds):
+    follower = _follower()
+    follower._local_only = local_only
+    follower._tracking_source = 'camera'
+    follower._observed_track_id, follower._detector_track_id = 'person-1', 'rgb-id'
+    follower._last_camera_seen_s = 19.9
+    follower._last_precise_camera_position = Point2D(1.0, 0.0)
+    for name in ('_fresh_precise_camera_position', '_fusion_stamps_match'):
+        setattr(follower, name, MethodType(getattr(PersonFollowerNode, name), follower))
+    follower._robot_pose = Mock(return_value=(Point2D(0, 0), 0.0))
+    tracker = follower._obstacle_tracker = ObstacleTargetTracker(confirmation_hits=2)
+    follower._accept_lidar_proximity = Mock(return_value=False)
+    follower._accept_lidar_continuation = Mock()
+    follower._publish_track_markers = Mock()
+    for ns in (0, 50_000_000):
+        msg = LidarClusterArray()
+        msg.header.frame_id = 'map'
+        msg.header.stamp.sec, msg.header.stamp.nanosec = 20, ns
+        for y in offsets:
+            leg = LidarCluster(point_count=3, extent_m=.08)
+            leg.position.x, leg.position.y = 1.0, y
+            msg.clusters.append(leg)
+        follower._now_seconds.return_value = 20 + ns / 1e9
+        PersonFollowerNode._on_lidar_clusters(follower, msg)
+    if binds:
+        assert tracker.target.detector_track_id == 'rgb-id'
+        follower._accept_lidar_continuation.assert_called_once()
+    else:
+        assert tracker.target is None
+        follower._accept_lidar_continuation.assert_not_called()
+
+
+@pytest.mark.parametrize('camera_misses,scan_misses,accepted', [
+    (0, 0, False), (1, 0, False), (2, 0, True), (2, 1, False),
+])
+def test_two_camera_misses_release_control_only_to_a_measured_track(
+        camera_misses, scan_misses, accepted):
+    follower = _follower()
+    follower._last_camera_seen_s, follower._last_lidar_stamp_s = 19.8, None
+    follower._settings = SimpleNamespace(observation_loss_debounce_s=0.75)
+    follower._camera_miss_count = camera_misses
+    follower._robot_pose = Mock(return_value=(Point2D(0, 0), 0.0))
+    follower._record_observed_bearing = Mock()
+    measured = SimpleNamespace(stamp_seconds=20.0, track=SimpleNamespace(
+        confirmed=True, misses=scan_misses, position=Point2D(1, 1), velocity=Point2D(0, 1)))
+    assert PersonFollowerNode._accept_lidar_continuation(
+        follower, measured, 20_000_000_000) is accepted
+    assert follower._accept_map_target.called is accepted
 
 
 def test_accepted_delayed_camera_frame_keeps_its_original_observation_time():
@@ -586,6 +681,103 @@ def test_confirmed_camera_return_discards_the_previous_absence_countdown():
     assert follower._state == FollowState.TRACKING
     assert follower._detector_track_id == '0'
     assert follower._loss_timer.timer_period_ns == pytest.approx(550_000_000, abs=2)
+
+
+def test_recovery_reacquires_sole_person_with_new_id_immediately_and_guards_crowds():
+    """Recovery must not ignore a reappearing person with a fresh ByteTrack ID."""
+    follower = _receiving_follower()
+    follower.get_logger = Mock()
+    follower._record_camera_miss = Mock()
+    follower._state = FollowState.RECOVERING
+    follower._detector_track_id = 'old'
+    follower._recovery_last_position = Point2D(1.2, 0.0)
+    follower._last_metric_target_s = 18.0
+    follower._now_seconds.return_value = 20.0
+
+    # Sole person near the last-seen pose transitions immediately on frame 1.
+    sole = _map_detection_at(19.95)
+    sole.detections[0].id = 'new'
+    sole.detections[0].bbox.center.position.x = 1.4
+    PersonFollowerNode._on_detections(follower, sole)
+    assert follower._state == FollowState.TRACKING
+    assert follower._detector_track_id == 'new'
+
+    # In a multi-person frame, an ID switch still requires 2 consecutive frames.
+    follower._state = FollowState.RECOVERING
+    follower._detector_track_id = 'old'
+    follower._pending_camera_identity = None
+    crowd1 = _detections(count=2, stamp_s=20)
+    crowd1.header.frame_id = 'map'
+    crowd1.detections[0].id = 'c1'
+    crowd1.detections[0].bbox.center.position.x = 1.3
+    crowd1.detections[1].id = 'c2'
+    crowd1.detections[1].bbox.center.position.x = 3.5
+    follower._now_seconds.return_value = 20.1
+    PersonFollowerNode._on_detections(follower, crowd1)
+    assert follower._state == FollowState.RECOVERING
+    assert follower._detector_track_id == 'old'
+    assert follower._pending_camera_identity == ('c1', 20.0)
+
+    crowd2 = _detections(count=2, stamp_s=20)
+    crowd2.header.frame_id = 'map'
+    crowd2.header.stamp.nanosec = 100_000_000
+    crowd2.detections[0].id = 'c1'
+    crowd2.detections[0].bbox.center.position.x = 1.35
+    crowd2.detections[1].id = 'c2'
+    crowd2.detections[1].bbox.center.position.x = 3.5
+    follower._now_seconds.return_value = 20.2
+    PersonFollowerNode._on_detections(follower, crowd2)
+    assert follower._state == FollowState.TRACKING
+    assert follower._detector_track_id == 'c1'
+
+
+def test_bearing_unknown_hold_coasts_for_non_approaching_person_and_blocks_approaching():
+    """Hold active forward navigation for up to 1.0 s unless person closes fast."""
+    from malbut_tracking.navigation import MotionMode
+
+    def _run_bearing(velocity_x: float, target_x: float):
+        follower = _receiving_follower()
+        follower._accept_camera_bearing = MethodType(
+            PersonFollowerNode._accept_camera_bearing, follower,
+        )
+        follower._reset_tracking_plan_cadence = Mock()
+        follower._cancel_tracking_retry = Mock()
+        follower._record_observed_bearing = Mock()
+        follower._align_with_target = Mock()
+        follower._nav2.mode = MotionMode.NAVIGATE
+        follower._settings = SimpleNamespace(
+            desired_distance_m=0.60,
+            distance_tolerance_m=0.20,
+            observation_loss_debounce_s=0.75,
+        )
+        pose = PoseStamped()
+        pose.header.frame_id = 'map'
+        pose.pose.position.x = target_x
+        follower._last_target_pose = pose
+        follower._last_motion_source_stamp_ns = 19_500_000_000
+        follower._last_metric_target_s = 19.5
+        follower._last_metric_camera_id = '0'
+        follower._detector_track_id = '0'
+        follower._camera_estimator.estimate = SimpleNamespace(
+            stamp_seconds=19.5, velocity=Point2D(velocity_x, 0.0),
+        )
+        follower._now_seconds.return_value = 20.0
+        message = _map_detection_at(20.0)
+        message.detections[0].bbox.center.position.x = 3.0
+        message.detections[0].results[0].pose.covariance[14] = float('inf')
+        follower._is_bearing_only.return_value = True
+        PersonFollowerNode._on_detections(follower, message)
+        return follower
+
+    # Static/receding person at 1.4 m with 0.5 s remaining on 1.0 s hold -> coast.
+    held = _run_bearing(velocity_x=0.0, target_x=1.4)
+    assert held._bearing_hold_until_s == pytest.approx(20.5)
+    held._align_with_target.assert_not_called()
+
+    # Fast approaching person (-1.5 m/s) at 1.4 m -> do not coast forward.
+    blocked = _run_bearing(velocity_x=-1.5, target_x=1.4)
+    assert blocked._bearing_hold_until_s is None
+    blocked._align_with_target.assert_called_once_with(0.0)
 
 
 def test_real_follower_uses_latest_only_sensor_subscriptions(monkeypatch):
