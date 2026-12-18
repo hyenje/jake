@@ -63,7 +63,7 @@ export async function createDeviceLivePlaybackProxy(
   );
 }
 
-export async function createFallClipPlaybackProxy(
+export async function createRecordingPlaybackProxy(
   input: Omit<CreatePlaybackProxyInput, "subjectId" | "proxyPath"> & {
     deviceId: string;
   },
@@ -72,8 +72,8 @@ export async function createFallClipPlaybackProxy(
   return createPlaybackProxy(
     {
       ...input,
-      subjectId: `fall-clip:${input.deviceId}`,
-      proxyPath: `/api/devices/${encodeURIComponent(input.deviceId)}/fall-hls`,
+      subjectId: `recording:${input.deviceId}`,
+      proxyPath: `/api/devices/${encodeURIComponent(input.deviceId)}/recording-hls`,
     },
     secret,
   );
@@ -165,12 +165,12 @@ export async function resolveDeviceLivePlaybackProxy(
   );
 }
 
-export async function resolveFallClipPlaybackProxy(
+export async function resolveRecordingPlaybackProxy(
   input: Omit<ResolvePlaybackProxyInput, "subjectId"> & { deviceId: string },
   secret: string,
 ): Promise<ResolvedPlaybackProxy | null> {
   return resolvePlaybackProxy(
-    { ...input, subjectId: `fall-clip:${input.deviceId}` },
+    { ...input, subjectId: `recording:${input.deviceId}` },
     secret,
   );
 }

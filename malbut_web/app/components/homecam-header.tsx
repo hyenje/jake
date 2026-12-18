@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import {
-  ClockCounterClockwise,
   DownloadSimple,
   GearSix,
   House,
@@ -13,7 +12,7 @@ import {
 } from "@phosphor-icons/react";
 import { logoutNavigationPath } from "../auth/logout/logout-flow";
 
-export type HomecamTab = "home" | "live" | "map" | "events" | "robot" | "settings";
+export type HomecamTab = "home" | "live" | "map" | "robot" | "settings";
 
 type AuthStatus = {
   authenticated: boolean;
@@ -137,18 +136,6 @@ export function HomecamHeader({
         >
           <MapTrifold size={20} weight={activeTab === "map" ? "fill" : "regular"} />
           <span>지도</span>
-        </button>
-        <button
-          type="button"
-          className={activeTab === "events" ? "is-active" : ""}
-          onClick={() => onNavigate("events")}
-          aria-current={activeTab === "events" ? "page" : undefined}
-        >
-          <ClockCounterClockwise
-            size={20}
-            weight={activeTab === "events" ? "fill" : "regular"}
-          />
-          <span>사건</span>
         </button>
         <button
           type="button"

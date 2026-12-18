@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { BLANK_MAP_ID, type RobotOperation } from "../robot-contract";
 import type { RobotSnapshot } from "./robot-map-panel";
 import { VoiceAgentPanel } from "./voice-agent-panel";
@@ -15,14 +15,13 @@ const LOCALIZATION_LABEL: Record<string, string> = {
 };
 
 /** The service UI adapts existing robot contracts; scheduling stays on the robot. */
-export function ManagedRobotControls({ snapshot, isOwner, busy, sendCommand, goal, deviceId, fallDetectionControl }: {
+export function ManagedRobotControls({ snapshot, isOwner, busy, sendCommand, goal, deviceId }: {
   snapshot: RobotSnapshot;
   isOwner: boolean;
   busy: boolean;
   sendCommand: SendCommand;
   goal: { x: number; y: number } | null;
   deviceId: string;
-  fallDetectionControl?: ReactNode;
 }) {
   const [mapName, setMapName] = useState("home");
   const [selectedMap, setSelectedMap] = useState("");
@@ -75,7 +74,6 @@ export function ManagedRobotControls({ snapshot, isOwner, busy, sendCommand, goa
         </button>
         <button className="is-secondary" disabled={disabled || stopped || runtime.state === "STOPPING"} onClick={() => void sendCommand("runtime_stop")}>Bringup 종료</button>
       </div>
-      {fallDetectionControl}
       <label>사용 지도
         <select value={selectedMap} onChange={(event) => setSelectedMap(event.target.value)}>
           <option value="">지도를 선택하세요</option>

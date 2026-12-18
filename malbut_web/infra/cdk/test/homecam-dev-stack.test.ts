@@ -121,7 +121,7 @@ test("builds only an exact ARM64 Git commit into the scoped ECR repository", () 
   assert.ok(project);
   const buildSpec = JSON.stringify(project.Properties?.Source?.BuildSpec);
   assert.match(buildSpec, /\^\[0-9a-f\]\{40\}\$/);
-  assert.match(buildSpec, /SWM-malbut\/malbut\.git/);
+  assert.match(buildSpec, /hyenje\/jake\.git/);
   assert.match(buildSpec, /--platform linux\/arm64/);
   assert.match(buildSpec, /Architecture/);
   assert.doesNotMatch(buildSpec, /GIT_URL|REPOSITORY_URI/);
@@ -165,6 +165,7 @@ test("keeps device credentials scoped to KVS channels and streams", () => {
   assert.match(policies, /kinesisvideo:JoinStorageSessionAsViewer/);
   assert.match(policies, /kinesisvideo:GetHLSStreamingSessionURL/);
   assert.match(policies, /kinesisvideo:PutMedia/);
+  assert.doesNotMatch(policies, /kinesisvideo:GetImages/);
   assert.doesNotMatch(policies, /"Resource":"\*"[^}]*kinesisvideo:/);
 });
 
@@ -176,7 +177,7 @@ test("uses HTTPS, no-echo bootstrap inputs, and server-side secrets", () => {
     Protocol: "HTTPS",
   });
   template.hasResourceProperties("AWS::Lambda::Url", { AuthType: "NONE" });
-  // +1: fall-key-encryption-secret (per-robot Cloud VLM keys at rest).
+  // +1: fall-key-encryption-secret (per-robot service keys at rest).
   template.resourceCountIs("AWS::SecretsManager::Secret", 11);
   template.hasResourceProperties("AWS::SecretsManager::Secret", {
     Name: "malbut-homecam-dev/fall-key-encryption-secret",

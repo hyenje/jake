@@ -1,6 +1,6 @@
 """Keep the robot's OpenAI (대화·목소리) and KMA (날씨) key files in step with the web.
 
-Rules (agreed 2026-10-06, as for the fall Cloud key):
+Rules (agreed 2026-10-06):
 - The server never had a key (version 0): leave the files alone; clients keep using
   the team key from the environment.
 - A newer server version replaces the key file; a server delete removes the key and
@@ -14,8 +14,7 @@ import json
 import logging
 from pathlib import Path
 
-from malbut_agent_server.application.fall_key_sync import write_private_file
-from malbut_agent_server.service_keys import key_paths, read_version
+from malbut_agent_server.service_keys import key_paths, read_version, write_private_file
 
 LOG = logging.getLogger(__name__)
 SERVICES = ('openai', 'kma')

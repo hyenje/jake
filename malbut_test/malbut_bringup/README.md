@@ -23,7 +23,7 @@ flowchart TB
     R["robot.launch.py"]
     F["tracking · patrol · autoslam<br/>manual · relocalization"]
     S["speech.launch.py"]
-    C["fall · homecam"]
+    C["homecam.launch.py"]
     H["제조사 하드웨어 launch"]
     N["nav2_container"]
     M["시스템 관리자"]
@@ -54,8 +54,7 @@ flowchart TB
 | [manual](launch/manual.launch.py) | 수동 입력 adapter·제조사 조이스틱 | `/cmd_vel_teleop`, 관리자, AssistedTeleop |
 | [relocalization](launch/relocalization.launch.py) | 위치 보정 Action 서버 | AMCL, LiDAR·지도, Nav2 Spin |
 | [speech](launch/speech.launch.py) | STT·TTS, 날씨·키 동기화(혼자 실행하면 Agent도) | 마이크·스피커, 대화 Topic·Action, 관리자 |
-| [fall](launch/fall.launch.py) | Pose·Cloud VLM·낙상 확인 이동, 사건 업로더(혼자 실행하면 낙상 규칙 Agent도) | 공통 영상, 감지 설정·동의, 관리자, 클라우드 |
-| [agent](launch/agent.launch.py) | Agent: 낙상 규칙(낙상이 시작됐을 때)·대화(음성이 시작됐을 때) | 낙상·음성 모듈 결과, 관리자 |
+| [agent](launch/agent.launch.py) | Agent: 대화(음성이 시작됐을 때) | 음성 모듈 결과, 관리자 |
 | [homecam](launch/homecam.launch.py) | 홈캠 미디어 에이전트 | 공통 영상·음성, KVS, 클라우드 |
 | [cloud](launch/cloud.launch.py) | 웹 명령·상태 브리지 | 기기 인증, 웹 API, 소유한 Bringup |
 
@@ -72,7 +71,7 @@ flowchart TB
   `component_container_isolated` 프로세스에 구성됩니다.
 
 통합 실행은 인식·순찰·AutoSLAM·수동 입력·위치 보정·음성을 기본 포함합니다.
-홈캠은 백엔드 환경이, 낙상은 실행 설정 파일이 있을 때 `auto`로 포함됩니다.
+홈캠은 백엔드 환경이 있을 때 `auto`로 포함됩니다.
 모듈 선택과 인자 기본값은 [launch_support.py](malbut_bringup/launch_support.py)에 있습니다.
 
 ## 웹과 실행 소유권
@@ -158,7 +157,7 @@ stateDiagram-v2
 - 순찰의 RGB·costmap·TF 연결은 유지해 실행 중 구독 해제에 따른 executor 오류를 방지합니다.
   최신 영상·costmap이 준비된 후 Goal을 전달하며, 완료·취소 후 영상·스캔 버퍼를 비웁니다.
   부분 갱신을 이어받는 최신 costmap 한 개와 TF는 유지합니다.
-  일반 카메라 영상·별도 낙상 Pose/VLM 경로는 이 전환과 무관합니다.
+  일반 카메라 영상 경로는 이 전환과 무관합니다.
 - 같은 미션 목록의 반복 수신은 전환을 반복하지 않습니다.
   새 준비 요청은 Nav2 관리자의 활성 표시와 각 노드의 lifecycle 상태를 함께 확인합니다.
   초기화·TF 갱신용 타이머는 유지하되 정상 유휴에서는 lifecycle 조회를 반복하지 않습니다.
@@ -241,17 +240,9 @@ SLAM 파라미터는 [slam_toolbox.yaml](config/slam_toolbox.yaml)에 있습니�
 Depth costmap 제외 근거는 [영상·점군 운영 안내](README_OPERATIONS.md#depth-costmap을-쓰지-않는-이유),
 주행 설정 세부사항은 [주행 운영 안내](README_OPERATIONS.md#주행-설정장애물-입력)에 보존했습니다.
 
-## 영상·음성·낙상 연결
+## 영상·음성 연결
 
-카메라는 공통 하드웨어가 한 번 실행하고, 추적·낙상·홈캠이 같은 Topic을 구독합니다.
-
-소유자가 보호자 웹에서 시연 화면을 열면 cloud bridge가 20초짜리 세션을 전달합니다.
-시연 화면은 사람 추적이 발행하는 `/yolo/detections`의 박스와 클래스명을 그대로 표시합니다.
-`demo_overlay`는 Pose 관측이나 객체 박스가 들어올 때만 RGB를 구독합니다. 기본 0.4초 뒤에
-영상을 내보내되, Pose가 늦으면 프레임을 받은 시점부터 최대 1초까지 같은 촬영 시각의 관측을 기다립니다.
-관측이 없으면 이전 골격을 덧씌우지 않습니다. 웹에서 낙상 감지를 꺼도 시청 중에는 기존 Pose 모델로
-영상에 골격과 인원수를 표시하며, 이 결과로 낙상을 신고하거나 해제하지 않습니다. 시연 세션이 끝나면
-이미지 구독을 해제하고, 홈캠 송출기는 주석 영상이 1초간 없으면 원본 RGB를 사용합니다.
+카메라는 공통 하드웨어가 한 번 실행하고, 추적·순찰·홈캠이 같은 Topic을 구독합니다.
 STT와 홈캠이 XFM 마이크 0번을 함께 쓰는 통합 구성에서는 PulseAudio 입력 공유를 적용합니다.
 
 | 설정 | 적용 범위 | 목적 |
@@ -259,18 +250,9 @@ STT와 홈캠이 XFM 마이크 0번을 함께 쓰는 통합 구성에서는 Puls
 | [카메라 DDS XML](config/fastdds_camera.xml) | 제조사 하드웨어 그룹과 시연 RGB 송출 프로세스 | SHM 8 MiB, UDPv4 유지 |
 | [Nav2 DDS XML](config/fastdds_nav2.xml) | `nav2_container` 프로세스 | `send_buffers.dynamic=true` |
 | [마이크 입력 공유](malbut_bringup/speech_audio.py) | STT·홈캠 | 같은 입력을 두 소비자에게 전달 |
-| 낙상 전용 Python | Pose 노드 | 준비된 ONNX Runtime에서 `auto`로 CUDA 우선 선택 |
-| 낙상 실행 ID 묶음 | 홈캠·Agent 낙상 규칙·VLM·Pose | 같은 실행 회차의 설정·상태 연결 |
 
 DDS 설정은 위 범위에만 적용하며 다른 모듈의 QoS·발행 주기를 함께 바꾸지 않습니다.
 외부에서 이미 실행한 카메라에는 Bringup의 환경 설정이 적용되지 않습니다.
-
-낙상 노드 실행과 감지·클라우드 전송 허용은 별개입니다.
-실제 감지는 카메라·감지 설정·낙상 규칙 연결을, 클라우드 분석은 전송 동의도 확인합니다.
-사건 업로더는 별도 CLI 프로세스로 로컬 기록과 클립 메타데이터를 전송하며,
-KVS 영상 녹화 자체를 대신하지 않습니다.
-설정 연결은 [fall_setup.py](malbut_bringup/fall_setup.py), 전체 조건은
-[낙상 운영 안내](README_OPERATIONS.md#cloud-vlm-자동-실행)에 있습니다.
 
 사람 인식 원본은 OSNet 백엔드를 지원합니다.
 다만 현재 **실기기 적용본은 외형 특징 계산을 생략하고 박스·이동 기반 ID 추적을 유지**합니다.
@@ -316,5 +298,96 @@ launch 인자에 OSNet 모델이 있다고 해서 실기기에서 외형 재식�
 | [음성 가이드](README_SPEECH.md) | STT·Agent·TTS 준비와 연결 |
 | [웹 가이드](README_WEB.md) · [실기기 클라우드 연결](../malbut_test/README_CLOUD.md) | 서비스 웹·기기 인증·LAN 테스트 패널 |
 
-이 패키지는 Gazebo·시나리오 실행을 포함하지 않습니다.
+일반 Bringup 실행은 Gazebo·시나리오를 시작하지 않습니다.
 실기기 적용본의 배치·빌드 방식은 [배포 구성](../malbut_test/README.md)에 있습니다.
+
+## 금지구역·좁은 통로·AMCL 시뮬레이션 검증
+
+[검증 스크립트](test/keepout_navigation_sim.py)는 합성 지도에서 Gazebo Fortress의
+차체 물리·라이다·카메라와 로봇용 Nav2 설정을 연결합니다. 실기기에 배포하지 않았습니다.
+
+- 전역·지역 costmap의 keepout 필터 뒤에 inflation을 적용합니다. 반경 30cm는
+  비용 그라데이션이며, 패딩된 차체가 들어갈 수 있는 통로는 통행할 수 있습니다.
+- 진행 판정은 10cm/10초, 순찰용 FollowPath는 RotationShim + DWB 예측 1.5초,
+  GridBased는 SmacPlanner2D를 사용합니다. 사람 추종용 제어기·플래너는 유지합니다.
+- AMCL은 `likelihood_field_prob`, 120 beam, `sigma_hit=0.05`,
+  `z_hit/z_rand=0.95/0.05`, 갱신 간격 5cm/0.1rad를 사용합니다.
+- 차체·패딩, 속도 제한 0.2m/s·0.5rad/s, Omni 이동 모델과 odom 잡음은 유지합니다.
+
+`CheckedRotationShimController`는 Humble 기본 shim이 종료 각도 앞에서 생략하던
+회전 충돌 검사를 보완합니다. 양방향 회전의 현재 위치부터 종료 각도·마지막 제어 주기까지
+검사하고, 충돌 시 DWB의 충돌 검사된 명령으로 전환합니다. 차단 시험은 첫 계획의
+`no valid path` 거부와 오류·이동·침범 부재를 모두 요구하며, 경로가 생기면 주행 전에 실패합니다.
+
+### 최종 결과
+
+2026-10-26, 회전 충돌 검사·차단 판정 보완 후 최종 빌드로 재검증한 결과입니다.
+
+| 시험 | 결과 |
+| --- | --- |
+| 기본 금지구역 왕복 | 완료, 오류·경계 침범 0회, 라이다 전용 장애물 lethal 비용 유지 |
+| 20cm 실제 벽 / 양쪽 금지구역 | 두 경우 모두 경로 거부, 진입·차체 침범 없음 |
+| 40/50cm 실제 벽 / 혼합 통로 | 4조건 모두 왕복 완료, 오류·경계 침범 0회 |
+| 40cm 실제 벽 / 혼합 + AMCL | 모두 왕복, 최대 위치 오차 7.41 / 5.21cm, 오류·침범 0회 |
+| 지도에 없는 라이다 장애물 + AMCL | 회피·왕복, 최대 위치 오차 5.91cm, 오류·침범 0회 |
+| 60cm 혼합 통로 전체 순찰, 단독 실행 | 두 방 관측 100%, RGB-D·라이다 10세트, 오류·경계 침범 0회 |
+| 전체 순찰 AMCL 최대 위치 오차 | 7.09cm (기준 <10cm) |
+| 전체 순찰 실제 복귀 오차 | 13.1cm (기준 <25cm) |
+
+Bringup 전체 Python 테스트: **767 passed, 9 skipped**. 회전 충돌·플러그인 로딩 C++ 테스트: **9 passed**.
+건너뛴 시뮬레이션은 별도 12조건 실행으로 모두 통과했고, 전체 순찰 단독 재실행도 통과했습니다.
+병렬 순찰 2회는 깊이 프레임이 각각 7/10·8/10개만 동기화되어, 표의 전체 순찰 수치는
+사진·등록 깊이·라이다 모두 10/10개 저장한 단독 실행을 기준으로 기재했습니다.
+
+`success`는 Action 완료, `validation_passed`는 오류·경계 침범·위치 오차의 독립 판정입니다.
+AMCL은 측정 시각에 보간한 Gazebo 실제 좌표와 비교하며 최대 방향 오차도 0.15rad 미만이어야 합니다.
+경계 침범은 odom 표본의 패딩된 footprint와 형상 교차로 검사하며 3D 접촉 센서 판정은 아닙니다.
+외부 AI 분석·재관측은 연결하지 않고 기본 120초 분석 대기 후 복귀했습니다.
+합성 지도에서 시험한 결과이며 과거 실기 정지 원인을 단독으로 확정하지 않습니다.
+
+### 재현
+
+ROS 2 Humble, Nav2 1.1.20, Bringup 빌드 의존성, Gazebo Fortress와
+ROS–Gazebo bridge(`ros-humble-ros-gz-image` 포함)가 필요합니다.
+저장소 루트에서 실행합니다. 혼합 통로는 실제 벽과 금지구역으로 구성됩니다.
+
+```bash
+source /opt/ros/humble/setup.bash
+colcon --log-base /tmp/malbut-navigation-check/log build \
+  --base-paths malbut_description malbut_gazebo malbut_gazebo_plugins \
+    malbut_interfaces malbut_autonomy/malbut_patrol malbut_bringup \
+  --build-base /tmp/malbut-navigation-check/build \
+  --install-base /tmp/malbut-navigation-check/install --symlink-install
+source /tmp/malbut-navigation-check/install/setup.bash
+export PYTHONPATH="$PWD/malbut_bringup:$PYTHONPATH"
+
+# 회전 충돌과 플러그인 로딩 회귀
+ctest --test-dir /tmp/malbut-navigation-check/build/malbut_bringup \
+  -R test_checked_rotation_shim --output-on-failure
+
+# 기본 왕복, 미등록 장애물+AMCL, 20cm 차단, 40/50cm 왕복
+MALBUT_KEEPOUT_SIM_TEST=1 MALBUT_CORRIDOR_SIM_TEST=1 \
+  python3 -m pytest -q malbut_bringup/test/test_nav2_config.py \
+    malbut_bringup/test/test_zones.py malbut_bringup/test/test_quality.py \
+    malbut_bringup/test/test_sim_pose_error.py malbut_bringup/test/test_sim_blocked_result.py \
+    malbut_bringup/test/test_keepout_navigation_sim.py
+
+# 40cm 통로의 AMCL 왕복
+for barriers in physical mixed; do
+  python3 malbut_bringup/test/keepout_navigation_sim.py \
+    --scenario corridor --width .4 --barriers "$barriers" --amcl \
+    --output "/tmp/corridor-amcl-$barriers"
+done
+
+# 실제 /patrol Action: 두 방 관측·촬영·분석 대기·시작점 복귀, 2회
+for run in 1 2; do
+  python3 malbut_bringup/test/keepout_navigation_sim.py \
+    --scenario patrol --width .6 --barriers mixed --timeout 900 \
+    --output "/tmp/patrol-amcl-$run"
+done
+```
+
+검증은 loopback DDS domain 74와 실행마다 별도 Gazebo partition을 사용합니다.
+동시 실행은 `--domain`으로 사용하지 않는 70–100 범위의 domain을 지정합니다.
+출력 경로는 새 디렉터리여야 합니다. 상세 `results.json`·비용 지도·로그는 실행 출력에만
+보관하고 저장소에 추가하지 않습니다. 전체 순찰 pytest는 `MALBUT_PATROL_SIM_TEST=1`로 선택합니다.

@@ -297,7 +297,7 @@ def test_delayed_function_start_suppresses_fast_calls_and_fires_on_slow_calls():
 
     fast_notices = []
     with progress.request_scope(lambda text, _state: fast_notices.append(text)):
-        with progress.delayed_function_start('get_homecam_falls', delay_s=0.5):
+        with progress.delayed_function_start('get_homecam_recordings', delay_s=0.5):
             pass
     assert fast_notices == []
 
@@ -309,10 +309,10 @@ def test_delayed_function_start_suppresses_fast_calls_and_fires_on_slow_calls():
         fired.set()
 
     with progress.request_scope(on_notice):
-        with progress.delayed_function_start('get_homecam_falls', delay_s=0.02):
+        with progress.delayed_function_start('get_homecam_recordings', delay_s=0.02):
             assert fired.wait(2.0)
             time.sleep(0.03)
-    assert slow_notices == [FUNCTION_STARTS['get_homecam_falls']]
+    assert slow_notices == [FUNCTION_STARTS['get_homecam_recordings']]
 
 
 def test_set_weather_location_suppresses_starting_notice_on_fast_calls(monkeypatch):

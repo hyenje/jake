@@ -307,7 +307,7 @@ export class HomecamDevStack extends Stack {
       "PushBrokerSecret",
       `${prefix}/push-broker-secret`,
     );
-    // Derives the AES key for per-robot fall Cloud keys at rest.
+    // Derives the AES key for per-robot service keys (OpenAI, KMA) at rest.
     const fallKeyEncryptionSecret = generatedSecret(
       this,
       "FallKeyEncryptionSecret",
@@ -444,8 +444,6 @@ export class HomecamDevStack extends Stack {
           "kinesisvideo:DescribeStream",
           "kinesisvideo:GetHLSStreamingSessionURL",
           "kinesisvideo:ListFragments",
-          // Fall AI review stills (moment to +5 s).
-          "kinesisvideo:GetImages",
         ],
         resources: streamArns,
       }),
@@ -602,7 +600,7 @@ export class HomecamDevStack extends Stack {
               ] : [
               "printf '%s' \"$GIT_SHA\" | grep -Eq '^[0-9a-f]{40}$'",
               "git init /tmp/malbut-source",
-              "git -C /tmp/malbut-source remote add origin https://github.com/SWM-malbut/malbut.git",
+              "git -C /tmp/malbut-source remote add origin https://github.com/hyenje/jake.git",
               "git -C /tmp/malbut-source fetch --depth=1 origin \"$GIT_SHA\"",
               "git -C /tmp/malbut-source checkout --detach FETCH_HEAD",
               "test \"$(git -C /tmp/malbut-source rev-parse HEAD)\" = \"$GIT_SHA\"",
@@ -1023,8 +1021,7 @@ export class HomecamDevStack extends Stack {
     });
     const maintenanceRule = new events.Rule(this, "MaintenanceSchedule", {
       ruleName: `${prefix}-maintenance`,
-      description: "Retries push outbox, sends fall [재발신] reminders and removes expired homecam metadata",
-      // Fall reminders are 2-3 minutes apart, so this runs every minute.
+      description: "Retries push outbox and removes expired homecam metadata",
       schedule: events.Schedule.rate(Duration.minutes(1)),
       enabled: true,
     });

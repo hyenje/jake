@@ -38,6 +38,6 @@ python_version = "3.10"
 ignore_missing_imports = true
 no_site_packages = true
 explicit_package_bases = true
-mypy_path = "malbut_agent_server:homecam_agent/homecam_detector:malbut_autoslam"
+mypy_path = "malbut_agent_server:malbut_autoslam"
 show_error_codes = true
 pretty = false

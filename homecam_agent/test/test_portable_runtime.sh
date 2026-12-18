@@ -46,9 +46,6 @@ homecam_config_key_allowed HOMECAM_MAP_STORE
 homecam_config_key_allowed HOMECAM_MAP_WEB_HOST
 homecam_config_key_allowed HOMECAM_MAP_WEB_PORT
 homecam_config_key_allowed HOMECAM_MAP_RVIZ
-homecam_config_key_allowed HOMECAM_EVENT_CLIPS_ENABLED
-homecam_config_key_allowed HOMECAM_NAVIGATION_STATUS_TOPIC
-homecam_config_key_allowed HOMECAM_POSE_MODEL_PATH
 if homecam_config_key_allowed HOMECAM_MAP_DELETE_ON_START; then
   printf 'destructive map configuration key should be rejected\n' >&2
   exit 1
@@ -116,11 +113,6 @@ generated_config="$temporary_dir/generated/sim.env"
 grep -Fqx 'HOMECAM_GAZEBO_GUI=false' "$generated_config"
 grep -Fqx 'HOMECAM_GAZEBO_HEADLESS=true' "$generated_config"
 grep -Fqx 'HOMECAM_FORCE_MAPPING=false' "$generated_config"
-grep -Fqx 'HOMECAM_EVENT_CLIPS_ENABLED=true' "$generated_config"
-grep -Fqx 'HOMECAM_POSE_MODEL_PATH=' "$generated_config"
-grep -Fqx \
-  'HOMECAM_NAVIGATION_STATUS_TOPIC=/navigate_to_pose/_action/status' \
-  "$generated_config"
 
 runner="$repo_root/scripts/run_gazebo_homecam.sh"
 grep -Fq 'ros2 launch malbut_gazebo worlds.launch.py' "$runner"
@@ -130,11 +122,6 @@ grep -Fq '"trusted_initial_pose:=true"' "$runner"
 grep -Fq '"trusted_localization_handoff:=$trust_localization_handoff"' \
   "$runner"
 grep -Fq 'start_robot_stack true true' "$runner"
-grep -Fq \
-  '"navigation_status_topic:=$HOMECAM_NAVIGATION_STATUS_TOPIC"' \
-  "$runner"
-grep -Fq '"pose_model_path:=$HOMECAM_POSE_MODEL_PATH"' "$runner"
-grep -Fq 'homecam_validate_detector_runtime' "$runner"
 
 event_person="$repo_root/scripts/spawn_event_test_person.sh"
 grep -Fq -- '--world small_house' "$event_person"
@@ -168,10 +155,8 @@ mkdir -p "$embedded_workspace/src/malbut/homecam_agent"
 
 repository_root_workspace="$temporary_dir/repository_root_workspace"
 mkdir -p \
-  "$repository_root_workspace/homecam_agent/homecam_detector" \
   "$repository_root_workspace/homecam_agent/homecam_media_agent" \
   "$repository_root_workspace/malbut_gazebo"
-: > "$repository_root_workspace/homecam_agent/homecam_detector/package.xml"
 : > "$repository_root_workspace/homecam_agent/homecam_media_agent/package.xml"
 : > "$repository_root_workspace/malbut_gazebo/package.xml"
 [[ "$(

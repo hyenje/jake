@@ -74,8 +74,8 @@ def _setup(context):
         })
     preflight_only = value('preflight_only') == 'true'
     input_has_aec = value('input_has_aec') == 'true'
-    # Under Bringup the agent module starts the Agent (with the fall rules),
-    # whether or not speech is on. Run alone, speech keeps its own Agent.
+    # Under Bringup the agent module starts the Agent whenever speech is on.
+    # Run alone, speech keeps its own Agent.
     own_agent = not getattr(context.locals, 'malbut_modular_bringup', False)
     command = [python, '-m', 'malbut_bringup.speech_preflight']
     supervised = [python, '-m', 'malbut_bringup.speech_process',

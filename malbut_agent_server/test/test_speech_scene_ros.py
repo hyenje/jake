@@ -169,22 +169,31 @@ def test_close_interrupts_wait_and_cannot_reenable_sensors(sensors):
 
 
 def test_revoked_camera_permission_never_creates_image_reader(sensors):
+    from rclpy.qos import DurabilityPolicy, QoSProfile
+    from std_msgs.msg import Bool
+
     scene, node, publisher, _ = sensors
-    scene._images.observe_settings(SimpleNamespace(
-        server_checked_at=time.monotonic(), camera_enabled=False,
-        cloud_consent=True, check_state='confirmed'))
-    wait_for(lambda: scene._pose() is not None)
-    observed_readers = []
-    timer = node.create_timer(.01, lambda: observed_readers.append(publisher.get_subscription_count()))
+    camera_enabled = node.create_publisher(
+        Bool, '/homecam/camera_enabled',
+        QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+    )
     try:
-        with ThreadPoolExecutor() as pool:
-            context, image = pool.submit(scene.snapshot).result(timeout=3)
-        assert image is None and not context['image']['available']
-        assert context['pose']['x'] == 1.25
-        wait_for(lambda: bool(observed_readers))
-        assert observed_readers and not any(observed_readers)
+        camera_enabled.publish(Bool(data=False))
+        wait_for(lambda: not scene._images.permitted())
+        wait_for(lambda: scene._pose() is not None)
+        observed_readers = []
+        timer = node.create_timer(.01, lambda: observed_readers.append(publisher.get_subscription_count()))
+        try:
+            with ThreadPoolExecutor() as pool:
+                context, image = pool.submit(scene.snapshot).result(timeout=3)
+            assert image is None and not context['image']['available']
+            assert context['pose']['x'] == 1.25
+            wait_for(lambda: bool(observed_readers))
+            assert observed_readers and not any(observed_readers)
+        finally:
+            node.destroy_timer(timer)
     finally:
-        node.destroy_timer(timer)
+        node.destroy_publisher(camera_enabled)
 
 
 def test_permission_revoked_while_waiting_releases_reader_without_pixels(sensors):
@@ -193,9 +202,7 @@ def test_permission_revoked_while_waiting_releases_reader_without_pixels(sensors
     with ThreadPoolExecutor() as pool:
         future = pool.submit(scene.snapshot)
         wait_for(lambda: publisher.get_subscription_count() > 0)
-        scene._images.observe_settings(SimpleNamespace(
-            server_checked_at=time.monotonic(), camera_enabled=False,
-            cloud_consent=True, check_state='confirmed'))
+        scene._images.observe_camera_enabled(False)
         context, image = future.result(timeout=1)
     assert image is None and not context['image']['available']
     assert scene._images._frame is None

@@ -26,7 +26,6 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, getproxie
 import yaml
 
 from .navigation import escape_point, NavigationError, Navigator
-from .demo_relay import DemoRelay
 from .drive_mode import FOLLOW_DISTANCE_M, robot_drive_mode
 from .voice_profile import VoiceProfileRelay
 from .web_panel import (
@@ -61,11 +60,9 @@ MAX_RESULT_BYTES = 60 * 1024
 MANUAL_POLL_S = 0.2
 MANUAL_FAST_WINDOW_S = 3.0
 MANUAL_HOLD_S = 1.0
-# The state upload's reply names at most this many closed fall incidents.
-MAX_CLOSED_FALLS = 16
 # One web channel (2026-10-12): the homecam's one-second heartbeat rides on the
-# state upload. The homecam keeps every decision (consent, settings, talk lease,
-# fall settings); this bridge only carries its request and the web's answer.
+# state upload. The homecam keeps every decision (settings, talk lease); this
+# bridge only carries its request and the web's answer.
 HOMECAM_REQUEST_TOPIC = '/malbut/homecam/heartbeat/request'
 HOMECAM_REPLY_TOPIC = '/malbut/homecam/heartbeat/reply'
 # The homecam asks every second; an older request means it stopped.
@@ -73,21 +70,6 @@ HOMECAM_REQUEST_MAX_AGE_S = 3.0
 MAX_HOMECAM_REQUEST_BYTES = 16 * 1024
 HOMECAM_FAILURES = ('server_timeout', 'server_transport_error', 'server_auth_failed',
                     'server_invalid_settings')
-
-
-def closed_fall_incidents(reply):
-    """
-    Return the incidents a member closed (처리 완료) that the robot still checks.
-
-    An older web answers without the list: nothing to forward. A malformed list is
-    ignored whole; the next upload brings it again.
-    """
-    value = reply.get('closedFallIncidents') if isinstance(reply, dict) else None
-    if (not isinstance(value, list) or len(value) > MAX_CLOSED_FALLS
-            or not all(isinstance(item, str) and COMMAND_ID_PATTERN.fullmatch(item)
-                       for item in value)):
-        return []
-    return list(dict.fromkeys(value))
 
 
 def validate_backend_url(value):
@@ -611,8 +593,7 @@ def state_payload(snapshot, map_info, maps, observed_at=None, navigation=None):
                        and servers.get('manager')),
             can_follow=bool(servers.get('follow_person')),
             can_patrol=(localization.get('local_only') is not True
-                        and bool(snapshot.get('patrol') is not None or servers.get('patrol'))),
-            fall_stop=snapshot.get('patrol_fall'), fall_check=snapshot.get('fall_check')),
+                        and bool(snapshot.get('patrol') is not None or servers.get('patrol')))),
         'mapRevision': int(map_info.get('version', 0)),
         'observedAt': observed_at or datetime.now(timezone.utc).isoformat(),
     }
@@ -703,7 +684,7 @@ def map_payload(metadata, png, runtime, zones=None, user_map=None, map_revision=
 class CloudSync:
     """Poll off the ROS executor and report dispatch separately from completion."""
 
-    def __init__(self, bridge, client, *, interval=1.0, homecam=None, voice=None, demo=None):
+    def __init__(self, bridge, client, *, interval=1.0, homecam=None, voice=None):
         """Prepare an idle bounded worker without starting any robot process."""
         if not 1.0 <= interval <= 60.0:
             raise ValueError('Cloud interval must be between 1 and 60 seconds')
@@ -712,7 +693,6 @@ class CloudSync:
         self.interval = interval
         self.homecam = homecam
         self.voice = voice
-        self.demo = demo
         self.stop_event = threading.Event()
         self.commands_stopped = threading.Event()
         self.pending = OrderedDict()
@@ -944,8 +924,6 @@ class CloudSync:
             navigation = self.navigator.target(snapshot.get('requests', []),
                                                snapshot.get('system'))
             payload = state_payload(snapshot, info, self.maps, navigation=navigation)
-            if self.demo is not None and not draining:
-                payload['demoCapable'] = True
             if self.voice is not None and not draining:
                 applied = self.voice.advance()
                 if applied is not None:
@@ -967,13 +945,7 @@ class CloudSync:
                                     body=body, failure=failure)
             if self.voice is not None and not draining:
                 self.voice.receive(reply)
-            if self.demo is not None and not draining:
-                self.demo.lease(reply.get('demo'), requested_at)
             self.last_state_at = now
-            if not draining:
-                closed = closed_fall_incidents(reply)
-                if closed:
-                    self.bridge.publish_closed_falls(closed)
         if self.stop_event.is_set() or draining:
             return
         if info.get('active') and info.get('available') and now - self.last_map_at >= 5.0:
@@ -1029,8 +1001,6 @@ class CloudSync:
         self.commands_stopped.set()
         self.stop_event.set()
         self.client.close()
-        if self.demo is not None:
-            self.demo.close()
         if self.thread.is_alive():
             self.thread.join(timeout=35.0)
 
@@ -1065,8 +1035,7 @@ def main(args=None):
             raise ValueError('A cloud bridge already owns this device credential') from None
         sync = CloudSync(bridge, CloudClient(backend, token), interval=float(interval),
                          homecam=HomecamHeartbeatRelay(bridge.node),
-                         voice=VoiceProfileRelay(bridge.node),
-                         demo=DemoRelay(bridge.node, CloudClient(backend, token, timeout=3.0)))
+                         voice=VoiceProfileRelay(bridge.node))
         sync.thread.start()
         bridge.node.get_logger().info('Real robot cloud bridge started; no motion requested')
         executor.spin()

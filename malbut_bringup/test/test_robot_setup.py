@@ -79,7 +79,7 @@ elif name == 'curl':
     robot = tmp_path / 'robot workspace/src/malbut'
     for name in (*PACKAGES, 'malbut_yolo/vendor/yolo_ros/yolo_ros',
                  'malbut_yolo/vendor/yolo_ros/yolo_msgs',
-                 'homecam_agent/homecam_media_agent', 'homecam_agent/homecam_detector'):
+                 'homecam_agent/homecam_media_agent'):
         directory = robot / name
         directory.mkdir(parents=True, exist_ok=True)
         (directory / 'package.xml').write_text('<package/>')

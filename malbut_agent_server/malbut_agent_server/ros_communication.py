@@ -1,7 +1,6 @@
 """ROS speech dialogue with independent Manager communication."""
 
 import argparse
-import json
 from dataclasses import replace
 import math
 import os
@@ -22,15 +21,9 @@ from malbut_agent_server.communication import (
     RESPONSE_TOPIC,
     apply_command,
     read_commands,
-    run_with_fall_rules as _run_with_fall_rules,
-    spin_fall_rules,
 )
 from malbut_agent_server.config import Settings, load_env_file
 from malbut_agent_server.factory import build_orchestrator
-from malbut_agent_server.ros_situation import (
-    SituationActionServer,
-    build_situation_factory,
-)
 from malbut_agent_server.speech_dialogue import (
     DialogueWorker,
     SpeechInputTooLongError,
@@ -59,8 +52,6 @@ __all__ = [
     'dialogue_settings_from_args',
     'main',
     'read_commands',
-    'run_with_fall_rules',
-    'spin_fall_rules',
 ]
 
 DEFAULT_CONVERSATION_DB = '~/.local/state/malbut/speech-dialogue.sqlite3'
@@ -74,39 +65,19 @@ class _CommunicationSpeechMixin(CommunicationNodeCore):
         """Speak the closing notice without starting a new turn."""
         # Playback can arrive before the end signal on the other topic. Leave
         # request_id empty so finishing this notice never opens a follow-up.
-        if not self._in_fall_window:
-            self.say('대화 종료할게요.')
-
-    _demo_user_pub: Any
-
-    def _demo_user(self, utterance_id: str, text: str, confirmation: bool) -> None:
-        pub = self._demo_user_pub
-        try:
-            if pub.get_subscription_count():
-                pub.publish(self._deps.string_msg_cls(data=json.dumps({
-                    'id': utterance_id, 'text': text, 'confirmation': confirmation,
-                }, ensure_ascii=False)))
-        except RuntimeError:
-            node: Any = self
-            node.get_logger().debug('Demo transcript publisher unavailable')
+        self.say('대화 종료할게요.')
 
     def _receive_speech(self, message: Any) -> None:
         if self._closing:
             return
         if self._patrol_chat is not None and self._patrol_chat.receive(message):
-            if self._patrol_chat.reply_id == message.utterance_id == self._awaiting_reply:
-                self._demo_user(message.utterance_id, message.text, False)
             if message.utterance_id == self._input_utterance_id:
                 self._input_utterance_id = None
             if message.utterance_id not in self._seen_input_ids:
                 self._seen_input_ids.append(message.utterance_id)
             return
-        if self.situation is not None and self.situation.active:
-            if self.situation.transcript(message):
-                self._demo_user(message.utterance_id, message.text, True)
-            return
         if getattr(message, 'session_id', ''):
-            # A late answer from an ended confirmation is not ordinary chat.
+            # A late answer from an ended session is not ordinary chat.
             return
         node: Any = self
         utterance_id, text = message.utterance_id, message.text
@@ -117,10 +88,6 @@ class _CommunicationSpeechMixin(CommunicationNodeCore):
                 self._input_utterance_id = None
             if utterance_id not in self._seen_input_ids:
                 self._seen_input_ids.append(utterance_id)
-            if self._fall_check is not None and self._fall_check.in_window():
-                if self._answer_during_fall_check(utterance_id, text):
-                    self._demo_user(utterance_id, text, True)
-                return
             previous = self._receipts.lookup(utterance_id, text)
         except SpeechInputTooLongError as error:
             node.get_logger().warning(f'speech_dialogue invalid input: {error}')
@@ -177,7 +144,6 @@ class _CommunicationSpeechMixin(CommunicationNodeCore):
             )
         elif outcome == 'received':
             self._awaiting_reply = utterance_id
-            self._demo_user(utterance_id, text, False)
 
 
 def create_communication_node(
@@ -188,10 +154,8 @@ def create_communication_node(
     dialogue_settings: Optional[Settings] = None,
     dialogue_factory: Any = None,
     weather_query_timeout_s: float = 20.0,
-    situation_factory: Any = None,
     enable_manager_commands: bool = False,
     prerecorded_audio: bool = False,
-    confirmation_answers: Any = None,
 ) -> Any:
     """Compose communication on one owning thread with a single executor."""
     from malbut_interfaces.msg import (  # type: ignore[attr-defined]
@@ -230,9 +194,7 @@ def create_communication_node(
         string_msg_cls=String,
         manager_client_cls=ManagerClient,
         dialogue_worker_cls=DialogueWorker,
-        situation_action_server_cls=SituationActionServer,
         build_orchestrator_fn=build_orchestrator,
-        build_situation_factory_fn=build_situation_factory,
         receive_transcript_fn=receive_transcript,
         transcript_topic=TRANSCRIPT_TOPIC,
         max_pending_addressee_provider=lambda: MAX_PENDING_ADDRESSEE_REQUESTS,
@@ -243,7 +205,6 @@ def create_communication_node(
 
         def __init__(self) -> None:
             super().__init__('malbut_agent_communication')
-            self._demo_user_pub = self.create_publisher(String, '/malbut/demo/user', 10)
             self._init_communication(
                 deps=deps,
                 settings=settings,
@@ -252,28 +213,14 @@ def create_communication_node(
                 goal_response_timeout_s=goal_response_timeout_s,
                 dialogue_factory=dialogue_factory,
                 weather_query_timeout_s=weather_query_timeout_s,
-                situation_factory=situation_factory,
                 enable_manager_commands=enable_manager_commands,
                 prerecorded_audio=prerecorded_audio,
-                confirmation_answers=confirmation_answers,
             )
 
         def destroy_node(self) -> Any:
             return self._destroy_communication(super().destroy_node)
 
     return CommunicationNode()
-
-
-def run_with_fall_rules(args: Any, ros_args: Sequence[str], settings: Any) -> int:
-    """Run the fall rules beside the dialogue so that either can fail alone."""
-    return _run_with_fall_rules(
-        args,
-        ros_args,
-        settings,
-        create_node_fn=create_communication_node,
-        command_lines_cls=CommandLines,
-        read_commands_fn=read_commands,
-    )
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -295,43 +242,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         action=argparse.BooleanOptionalAction,
         default=True,
     )
-    # Speech is off when Bringup's speech module did not start; the fall rules
-    # (the former fall coordinator) then still run here, without a dialogue.
-    parser.add_argument('--speech', action=argparse.BooleanOptionalAction, default=True)
-    parser.add_argument('--fall-rules', action='store_true')
-    # The one fall check (SWM25-261, Bringup fall_flow): FallFlow decides every step.
-    parser.add_argument('--fall-flow', action='store_true')
-    parser.add_argument(
-        '--no-fall-approach',
-        action='store_true',
-        help='Run fall checks from the current position',
-    )
-    for peer in ('', 'bridge-', 'vlm-'):
-        parser.add_argument(f'--fall-{peer}runtime-id', default='')
     args, ros_args = parser.parse_known_args(argv)
-    if args.fall_rules and not all(value.strip() for value in (
-            args.fall_runtime_id, args.fall_bridge_runtime_id, args.fall_vlm_runtime_id)):
-        print('Fall rules need the runtime, bridge and VLM runtime IDs.', file=sys.stderr)
+    try:
+        settings = dialogue_settings_from_args(args)
+    except (ValueError, OSError):
+        print(
+            'Invalid speech dialogue settings. Check provider and paths.',
+            file=sys.stderr,
+        )
         return 2
-    if not (args.speech or args.fall_rules or args.check):
-        print('Nothing to run: enable speech or the fall rules.', file=sys.stderr)
-        return 2
-    settings = None
-    if args.speech or args.check:
-        try:
-            settings = dialogue_settings_from_args(args)
-        except (ValueError, OSError):
-            print(
-                'Invalid speech dialogue settings. Check provider and paths.',
-                file=sys.stderr,
-            )
-            if args.check or not args.fall_rules:
-                return 2
     if args.check:
         print('speech dialogue configuration: ok')
         return 0
-    if args.fall_rules:
-        return run_with_fall_rules(args, ros_args, settings)
     try:
         import rclpy
         from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor

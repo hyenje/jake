@@ -519,7 +519,7 @@ def test_user_end_announces_only_the_matching_input(communication):
     graph = communication(with_manager=False, provider=provider)
     publisher = graph.sender.create_publisher(
         SpeechInputStatus, '/malbut/speech/input_status', 10)
-    _wait_until(lambda: publisher.get_subscription_count() == 2)
+    _wait_until(lambda: publisher.get_subscription_count() == 1)
     for uid, state in [('old', SpeechInputStatus.STARTED), ('current', SpeechInputStatus.STARTED),
                        ('old', SpeechInputStatus.ENDED)]:
         publisher.publish(SpeechInputStatus(utterance_id=uid, state=state))
@@ -534,7 +534,7 @@ def test_ordinary_recognition_failure_guidance_and_followup_use_existing_topics(
     graph = communication(with_manager=False, provider=provider)
     publisher = graph.sender.create_publisher(
         SpeechInputStatus, '/malbut/speech/input_status', 10)
-    _wait_until(lambda: publisher.get_subscription_count() == 2)
+    _wait_until(lambda: publisher.get_subscription_count() == 1)
 
     def status(uid, state, session_id=''):
         publisher.publish(SpeechInputStatus(
@@ -619,7 +619,7 @@ def test_recognition_feedback_preserves_an_earlier_pending_answer(
     try:
         _wait_until(lambda: graph.agent.count_subscribers('/malbut/speech/response')
                     == 2 + int(graph.agent._patrol_chat is not None))
-        _wait_until(lambda: publisher.get_subscription_count() == 2)
+        _wait_until(lambda: publisher.get_subscription_count() == 1)
         _publish_transcript(graph, 'earlier-answer', '안녕')
         _wait_until(provider.started.is_set)
         drain = graph.agent.dialogue.drain
@@ -795,7 +795,6 @@ def test_prerecorded_outcome_id_and_dynamic_answer_share_speech_topic(communicat
 
 @pytest.mark.parametrize('enabled', [True, False])
 def test_fixed_errors_and_aliases_select_audio_only_when_enabled(communication, enabled):
-    from malbut_agent_server.fall_check_watch import FALL_CHECK_START
     from malbut_agent_server.mission_audio import CATALOG
     from malbut_agent_server.speech_dialogue import ERROR_RESPONSE, NAVIGATION_CHANGED_RESPONSE
 
@@ -807,7 +806,6 @@ def test_fixed_errors_and_aliases_select_audio_only_when_enabled(communication, 
     cases = [
         (ERROR_RESPONSE, 'conversation.answer_failed'),
         (NAVIGATION_CHANGED_RESPONSE, 'navigation.changed'),
-        (FALL_CHECK_START, 'fall_check.start'),
         ('앞선 대화를 처리하고 있어요. 잠시 뒤 다시 말씀해 주세요.', 'conversation.busy'),
         ('목적지 확인 시간이 지났어요. 다시 요청해 주세요.', 'navigation.confirmation_expired'),
         ('실행 요청의 처리 여부를 확인하지 못했어요. 자동으로 다시 보내지 않을게요.',

@@ -66,11 +66,10 @@ AMCL_DEFAULT_UPDATE_MIN_A = 0.1
 BLANK_INITIAL_COVARIANCE_DIAG = 1e-4
 
 # Depend on the function, not its BASE arbitration lock. In particular,
-# fall_confirmation and speech do not require a running navigation stack.
+# speech does not require a running navigation stack.
 PROFILES = {
     'manual_drive': ('motion',),
     'follow_person': ('motion', 'planning', 'person_perception'),
-    'fall_approach': ('motion', 'planning'),
     'navigate_to_pose': ('motion', 'planning'),
     'spin': ('motion',),
     'backup': ('motion',),
@@ -917,7 +916,7 @@ class RuntimeControl(Node):
 
     def _wake_navigation(self, eligible):
         # Navigation and feature input processing sleep. map_server/AMCL stay
-        # active: particles, location, TF and fall geometry need no wake logic.
+        # active: particles, location and TF need no wake logic.
         for group in ('motion', 'planning'):
             if group not in eligible:
                 continue

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class WorkflowTests(unittest.TestCase):
-    def run_homecam(self, fail_build=False, fall_job=False):
+    def run_homecam(self, fail_build=False):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / 'fixture repo'
             scripts = root / '.github/scripts'
@@ -49,7 +49,7 @@ class WorkflowTests(unittest.TestCase):
             workspace.mkdir()
             env = dict(os.environ, HOMECAM_CI_WORKSPACE=str(workspace), CALL_LOG=str(log),
                        PATH=f'{binary}:{os.defpath}', FAIL_BUILD='1' if fail_build else '0')
-            result = subprocess.run(['bash', str(script), '--fall-job', str(fall_job).lower()],
+            result = subprocess.run(['bash', str(script)],
                                     env=env, capture_output=True,
                                     text=True, timeout=10)
             calls = [json.loads(line) for line in log.read_text().splitlines()]
@@ -64,7 +64,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(len(tests), 1)
         for command in builds + tests:
             first = command.index('--packages-select') + 1
-            self.assertEqual(command[first:first + 2], ['homecam_detector', 'homecam_media_agent'])
+            self.assertEqual(command[first], 'homecam_media_agent')
+            self.assertNotIn('homecam_detector', command)
             scope = command[command.index('--base-paths') + 1]
             self.assertTrue(scope.endswith('/homecam_agent'))
             self.assertNotIn('malbut_gazebo', command)
@@ -75,13 +76,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(calls[-1], ['colcon', 'test-result', '--verbose'])
         runner = next(call for call in calls if call[0] == 'python3')
         self.assertTrue(runner[1].endswith('/.github/scripts/run-python-tests.py'))
-        self.assertEqual(runner[2:], ['homecam', '--fall-job', 'false'])
-
-    def test_homecam_passes_fall_delegation_to_the_shared_runner(self):
-        result, calls = self.run_homecam(fall_job=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        runner = next(call for call in calls if call[0] == 'python3')
-        self.assertEqual(runner[2:], ['homecam', '--fall-job', 'true'])
+        self.assertEqual(runner[2:], ['homecam'])
 
     def test_homecam_build_failure_stops_before_tests(self):
         result, calls = self.run_homecam(fail_build=True)
@@ -98,12 +93,37 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn('Acquire::http::Timeout "30";', body)
             self.assertIn('Acquire::https::Timeout "30";', body)
 
-    def test_workflow_delegates_only_when_the_fall_job_is_scheduled(self):
+    def test_workflow_keeps_required_ros_tests_and_offline_dependencies(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
-        for step in ('Run Agent tests without ROS', 'Build and test homecam'):
-            with self.subTest(step=step):
-                body = workflow.split('- name: ' + step, 1)[1].split('\n      - ', 1)[0]
-                self.assertIn("--fall-job '${{ needs.changes.outputs.fall_python }}'", body)
+        runner = (ROOT / '.github/scripts/run-python-tests.py').read_text()
+        self.assertIn('test_speech_scene_ros.py', runner)
+        self.assertIn('--from-paths src/malbut/homecam_agent', workflow)
+        self.assertNotIn('--from-paths src \\', workflow)
+        self.assertNotIn('./homecam_agent/scripts/setup_portable_sim.sh', workflow)
+        self.assertIn('python -m pip install -r .github/requirements/agent-tests.txt', workflow)
+        self.assertNotIn('fall-tests.txt', workflow)
+        self.assertIn('cache: pip', workflow)
+        agent_requirements = (ROOT / '.github/requirements/agent-tests.txt').read_text()
+        self.assertIn('Pillow', agent_requirements)
+        self.assertIn('aiohttp', agent_requirements)
+
+    def test_agent_ros_step_runs_voice_queries_and_manager_boundary_contracts(self):
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+        body = workflow.split('- name: Run Agent ROS communication tests', 1)[1].split(
+            '\n      - ', 1)[0]
+        self.assertIn('python3 .github/scripts/run-python-tests.py agent-ros', body)
+        self.assertNotIn('test/test_', body)
+
+    def test_lint_job_runs_ratchet_ruff_and_mypy_gate(self):
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+        lint_body = workflow.split('\n  lint:\n', 1)[1].split('\n  malbut-web:\n', 1)[0]
+        self.assertIn('.github/requirements/lint.txt', lint_body)
+        self.assertIn('.github/scripts/test-detect-ci-modules.sh', lint_body)
+        self.assertIn('.github/scripts/ratchet-static-checks.py', lint_body)
+        lint_requirements = (ROOT / '.github/requirements/lint.txt').read_text()
+        self.assertIn('ruff', lint_requirements)
+        self.assertIn('mypy', lint_requirements)
+        self.assertTrue((ROOT / 'pyproject.toml').is_file())
 
 
 if __name__ == '__main__':

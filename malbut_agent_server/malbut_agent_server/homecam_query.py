@@ -20,20 +20,17 @@ from malbut_agent_server.tools import HOMECAM_QUERY_TOOLS, TOOL_SPECS, validate_
 _OPERATIONS = {name: name.removeprefix('get_') for name in HOMECAM_QUERY_TOOLS}
 _FIELDS = {
     'get_homecam_status': {
-        'cameraEnabled', 'microphoneEnabled', 'monitoringEnabled', 'fallEnabled',
+        'cameraEnabled', 'microphoneEnabled', 'monitoringEnabled',
         'cloudConsent', 'settingsRevision', 'mediaSettingsRevision', 'lastSeenAt',
         'p2pHealthy', 'storageHealthy', 'detectorHealthy', 'runtimeVerified',
-        'mediaApplyReceipt', 'fallApplyReceipt', 'href',
+        'mediaApplyReceipt', 'href',
     },
     'get_homecam_events': {'events', 'href'},
     'get_homecam_recordings': {'recordings', 'href'},
-    'get_homecam_falls': {'incidents', 'href'},
 }
 _ITEM_FIELDS = {
     'events': {'id', 'eventType', 'confidence', 'occurredAt', 'recordingId', 'href'},
     'recordings': {'id', 'startedAt', 'endedAt', 'href'},
-    'incidents': {'id', 'state', 'assessment', 'answer', 'fallSeen',
-                  'occurredAt', 'updatedAt', 'href'},
 }
 
 
@@ -41,16 +38,13 @@ def record_existence_reply(utterance, tool, data):
     """Answer a plain existence question using only the retrieved list."""
     question = re.fullmatch(
         r'(?:최근(?:에)?)?(?:홈캠(?:에|에서|의)?)?(?:최근(?:에)?)?'
-        r'(?P<kind>녹화|낙상|넘어진)기록(?:이|은|도)?(?:남아)?'
+        r'녹화기록(?:이|은|도)?(?:남아)?'
         r'(?:있어(?:요)?|있나요|있니|있을까(?:요)?|있습니까)[?.!]*',
         ''.join(utterance.split()),
     )
     if question is None:
         return None
-    if question['kind'] == '녹화':
-        expected_tool, field, label = 'get_homecam_recordings', 'recordings', '녹화 기록'
-    else:
-        expected_tool, field, label = 'get_homecam_falls', 'incidents', '낙상 관련 기록'
+    expected_tool, field, label = 'get_homecam_recordings', 'recordings', '녹화 기록'
     records = data.get(field)
     if tool != expected_tool or not isinstance(records, list):
         return None
@@ -130,7 +124,7 @@ class HomecamQueryClient:
             return None
 
     def __call__(self, tool_name, arguments):
-        from malbut_agent_server.fall_upload_worker import _read_token
+        from malbut_agent_server.service_keys import read_token
 
         if tool_name not in _OPERATIONS:
             raise ValueError('unsupported Homecam query')
@@ -140,7 +134,7 @@ class HomecamQueryClient:
             kind = args.pop('event_type')
             if kind is not None:
                 args['eventType'] = kind
-        token = _read_token(self._token_file)
+        token = read_token(self._token_file)
         if not token or any(char.isspace() for char in token):
             raise ValueError('invalid device token')
         # A new user query always gets fresh data, not the API's old receipt.
@@ -180,7 +174,7 @@ class HomecamQueryClient:
                 if any(not isinstance(item, dict) for item in items):
                     raise ValueError('invalid Homecam list item')
                 result[key] = [{k: v for k, v in item.items() if k in fields} for item in items]
-        for key in ('mediaApplyReceipt', 'fallApplyReceipt'):
+        for key in ('mediaApplyReceipt',):
             if key in result and isinstance(result[key], dict):
                 result[key] = {k: v for k, v in result[key].items()
                                if k in {'state', 'reason', 'runtimeVerified', 'reportAgeS',

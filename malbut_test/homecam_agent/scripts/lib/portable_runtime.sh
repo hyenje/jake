@@ -48,7 +48,6 @@ homecam_config_key_allowed() {
     HOMECAM_CLOUD_MAP_ENABLED|\
     HOMECAM_DEVICE_ID|\
     HOMECAM_DEVICE_TOKEN_FILE|\
-    HOMECAM_EVENT_CLIPS_ENABLED|\
     HOMECAM_FORCE_MAPPING|\
     HOMECAM_GAZEBO_GUI|\
     HOMECAM_GAZEBO_HEADLESS|\
@@ -61,12 +60,8 @@ homecam_config_key_allowed() {
     HOMECAM_MAP_WEB_HOST|\
     HOMECAM_MAP_WEB_PORT|\
     HOMECAM_MICROPHONE_ENABLED|\
-    HOMECAM_MODEL_PATH|\
-    HOMECAM_POSE_MODEL_PATH|\
     HOMECAM_MONITORING_ENABLED|\
-    HOMECAM_NAVIGATION_STATUS_TOPIC|\
     HOMECAM_ODOM_TOPIC|\
-    HOMECAM_ONNX_RUNTIME_SITE_PACKAGES|\
     HOMECAM_ROS_SETUP|\
     HOMECAM_START_GAZEBO|\
     HOMECAM_TOPIC_TIMEOUT_SECONDS|\
@@ -353,8 +348,7 @@ homecam_workspace_from_repo() {
   # from a normal checkout without requiring HOMECAM_WORKSPACE on every run.
   current="$(realpath -m -- "$source_repo_root")"
   while [[ "$current" != / ]]; do
-    if [[ -f "$current/homecam_agent/homecam_detector/package.xml" &&
-      -f "$current/homecam_agent/homecam_media_agent/package.xml" &&
+    if [[ -f "$current/homecam_agent/homecam_media_agent/package.xml" &&
       -f "$current/malbut_gazebo/package.xml" ]]
     then
       printf '%s\n' "$current"
@@ -392,47 +386,13 @@ homecam_source_runtime() {
   HOMECAM_WORKSPACE="$workspace"
   export HOMECAM_WORKSPACE
 
-  for package_name in malbut_gazebo homecam_media_agent homecam_detector; do
+  for package_name in malbut_gazebo homecam_media_agent; do
     if ! ros2 pkg prefix "$package_name" >/dev/null 2>&1; then
       homecam_die \
         "ROS package is unavailable after sourcing the workspace: $package_name" ||
         return 1
     fi
   done
-}
-
-homecam_validate_detector_runtime() {
-  local model_path="$1"
-  local pose_model_path="$2"
-  local result=""
-
-  if [[ -z "$model_path" && -z "$pose_model_path" ]]; then
-    return 0
-  fi
-  if ! result="$(python3 - "$model_path" "$pose_model_path" <<'PY'
-import sys
-
-from homecam_detector.pose import PersonPoseEstimator
-from homecam_detector.yolo import YoloOnnxDetector
-
-
-model_path, pose_model_path = sys.argv[1:]
-if model_path:
-    detector = YoloOnnxDetector(model_path)
-    if detector._ort_session is None:
-        raise RuntimeError("YOLO26 detection is not using ONNX Runtime")
-if pose_model_path:
-    estimator = PersonPoseEstimator(pose_model_path)
-    if estimator._session is None:
-        raise RuntimeError("YOLO26 pose is not using ONNX Runtime")
-print("YOLO26 ONNX Runtime preflight passed")
-PY
-)"; then
-    homecam_die \
-      "detector model preflight failed; rebuild homecam_detector with setup_portable_sim.sh" ||
-      return 1
-  fi
-  homecam_log "$result"
 }
 
 homecam_find_kvs_sdk_root() {

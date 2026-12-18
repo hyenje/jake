@@ -11,8 +11,8 @@ export const metadata: Metadata = {
   metadataBase: new URL(process.env.AUTH_PUBLIC_ORIGIN ?? "http://localhost:3000"),
   applicationName: "말벗 홈캠",
   title: "말벗 홈캠",
-  description: "우리 집 말벗의 실시간 영상과 낙상 알림을 가족과 함께 봐요.",
-  keywords: ["말벗", "말벗 홈캠", "홈캠", "낙상 알림"],
+  description: "우리 집 말벗의 실시간 영상과 상태를 가족과 함께 봐요.",
+  keywords: ["말벗", "말벗 홈캠", "홈캠"],
   referrer: "no-referrer",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
@@ -29,7 +29,7 @@ export const metadata: Metadata = {
   },
   openGraph: {
     title: "말벗 홈캠",
-    description: "우리 집 말벗의 실시간 영상과 낙상 알림을 가족과 함께 봐요.",
+    description: "우리 집 말벗의 실시간 영상과 상태를 가족과 함께 봐요.",
     images: [
       {
         url: "/og.png",

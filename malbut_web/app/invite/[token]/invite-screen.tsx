@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { SocialProvider } from "../../../db/web-auth";
 import { SocialProviderButtons } from "../../auth/login/social-login-panel";
-import { subscribeFallPush } from "../../lib/fall-push";
+import { subscribeWebPush } from "../../lib/web-push";
 
 export type InviteDemo = "login" | "done" | "already" | "owner" | "expired";
 type Result = "done" | "already" | "owner" | "expired";
@@ -63,7 +63,7 @@ export function InviteScreen({ token, returnTo, signedIn, invite, enabled, demo 
     setPush("busy");
     setPushError("");
     try {
-      if (!demo) await subscribeFallPush(deviceId);
+      if (!demo) await subscribeWebPush(deviceId);
       setPush("on");
     } catch (reason) {
       setPush("idle");
@@ -83,7 +83,7 @@ export function InviteScreen({ token, returnTo, signedIn, invite, enabled, demo 
           <>
             <section className="ui-card ui-invite-card">
               <strong>{who}&apos;{invite.deviceName}&apos;의 보호자로 초대했어요</strong>
-              <p>로그인하면 바로 보호자로 등록돼요. 실시간 영상과 사건을 함께 보고, 낙상 알림을 받을 수 있어요.</p>
+              <p>로그인하면 바로 보호자로 등록돼요. 실시간 영상과 지도를 함께 보고, 홈캠 알림을 받을 수 있어요.</p>
             </section>
             <SocialProviderButtons returnTo={returnTo} enabled={enabled} />
             <p className="ui-invite-note">이미 말벗을 쓰고 계시면 처음 가입한 방법으로 로그인해 주세요.</p>
@@ -106,10 +106,10 @@ export function InviteScreen({ token, returnTo, signedIn, invite, enabled, demo 
           <section className="ui-card ui-register-done" role="status">
             <span className="ui-badge is-ok">등록 완료</span>
             <strong>보호자로 등록됐어요</strong>
-            <p>이제 {invite?.deviceName ?? "말벗"}의 실시간 영상과 사건을 볼 수 있어요. 설정은 소유자만 바꿀 수 있어요.</p>
+            <p>이제 {invite?.deviceName ?? "말벗"}의 실시간 영상과 지도를 볼 수 있어요. 설정은 소유자만 바꿀 수 있어요.</p>
             <button type="button" className="ui-button is-emphasis" onClick={() => void enablePush()}
               disabled={push !== "idle"}>
-              {push === "on" ? "이 휴대폰에서 낙상 알림을 받아요" : push === "busy" ? "알림 켜는 중" : "이 휴대폰에서 낙상 알림 받기"}
+              {push === "on" ? "이 휴대폰에서 홈캠 알림을 받아요" : push === "busy" ? "알림 켜는 중" : "이 휴대폰에서 홈캠 알림 받기"}
             </button>
             {pushError && <span className="ui-register-error" role="alert">{pushError}</span>}
             <Link className="ui-button is-strong ui-register-main" href="/">홈으로</Link>

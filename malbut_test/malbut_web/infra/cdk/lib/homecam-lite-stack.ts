@@ -46,7 +46,7 @@ const PROJECT_NAME_PATTERN = /^[a-z][a-z0-9-]{1,24}$/;
 const RECORD_NAME_PATTERN = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const WEBRTC_INPUT_MEDIA_TAG = "video-h264_audio-opus";
 const KVS_ARCHIVE_MEDIA_TYPE = "video/h264,audio/aac";
-const DEFAULT_GIT_REPOSITORY_URL = "https://github.com/SWM-malbut/malbut.git";
+const DEFAULT_GIT_REPOSITORY_URL = "https://github.com/hyenje/jake.git";
 
 /**
  * Low-cost single-EC2 stack: replaces ECS Fargate + RDS + ALB + Secrets Manager

@@ -58,13 +58,13 @@ test("synthesizes low-cost single-EC2 HomecamLiteStack with HTTP/HTTPS-only acce
   );
   assert.ok(codebuildProject);
   const buildSpec = JSON.stringify(codebuildProject.Properties?.Source?.BuildSpec);
-  assert.match(buildSpec, /https:\/\/github\.com\/SWM-malbut\/malbut\.git/);
+  assert.match(buildSpec, /https:\/\/github\.com\/hyenje\/jake\.git/);
 });
 
 test("supports custom repository URL, projectName, and redirect DNS records", () => {
   const template = synthesizeLite({
     projectName: "jake-homecam",
-    gitRepositoryUrl: "https://github.com/hyenje/jake.git",
+    gitRepositoryUrl: "https://github.com/example/custom-repo.git",
     defaultRecordName: "jake",
     redirectRecordNames: ["malbut"],
   });
@@ -75,7 +75,7 @@ test("supports custom repository URL, projectName, and redirect DNS records", ()
   );
   assert.ok(codebuildProject);
   const buildSpec = JSON.stringify(codebuildProject.Properties?.Source?.BuildSpec);
-  assert.match(buildSpec, /https:\/\/github\.com\/hyenje\/jake\.git/);
+  assert.match(buildSpec, /https:\/\/github\.com\/example\/custom-repo\.git/);
 });
 
 test("rejects invalid stage, projectName, gitRepositoryUrl, or redirect records", () => {

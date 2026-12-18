@@ -65,11 +65,11 @@ test("the home screen hears about a key only from a fresh report about the key t
     await setKey("openai", null);
     assert.deepEqual(await problems(), [{ service: "openai", problem: "missing" }]);
 
-    // Several at once: conversation first, then the fall check, then weather.
-    await report({ kma: { state: "missing", code: "kma_key_required" }, fall: { state: "quota", code: "cloud_quota_exhausted" } },
+    // Several at once: conversation first, then weather.
+    await report({ kma: { state: "missing", code: "kma_key_required" } },
       { known: { openai: 2, kma: 0 } });
     assert.deepEqual(await problems(), [
-      { service: "openai", problem: "missing" }, { service: "fall", problem: "quota" }, { service: "kma", problem: "missing" },
+      { service: "openai", problem: "missing" }, { service: "kma", problem: "missing" },
     ]);
   });
 });
@@ -82,37 +82,24 @@ test("owners and guardians see which keys need checking; the key screen shows th
     await h.db.exec("INSERT INTO users(id) VALUES ('u-stranger')");
     assert.equal((await health.GET(as("u-stranger"), params())).status, 404);
     const views = await (await list.GET(as("u-owner"), params())).json();
-    assert.deepEqual([views.openai.problem, views.kma.problem, views.fall.problem], [null, "invalid", null]);
+    assert.deepEqual([views.openai.problem, views.kma.problem], [null, "invalid"]);
+    assert.equal(views.fall, undefined);
     // Only whether something is wrong, never a key.
     assert.deepEqual(Object.keys((await (await health.GET(as("u-family"), params())).json()).problems[0]).sort(), ["problem", "service"]);
   });
 });
 
-test("payment remains distinct from quota and only a fresh failed fall report counts", async () => {
-  await withHealth(async ({ problems, report }) => {
-    await report({ fall: { state: "quota", code: "cloud_payment_required" } });
-    assert.deepEqual(await problems(), [{ service: "fall", problem: "payment" }]);
-    await report({ fall: { state: "quota", code: "cloud_payment_required" } }, { minutesAgo: 11 });
-    assert.deepEqual(await problems(), []);
-    await report({ fall: { state: "quota", code: "cloud_quota_exhausted" } });
-    assert.deepEqual(await problems(), [{ service: "fall", problem: "quota" }]);
-    await report({ fall: { state: "ok", code: "cloud_payment_required" } });
-    assert.deepEqual(await problems(), []);
-  });
-});
-
-test("the home notice and the key cards follow mockups 13 and 15", async () => {
+test("the home notice and the key cards follow the agreed copy", async () => {
   const [notice, screen, dashboard] = await Promise.all([
     readFile(new URL("../app/components/key-health-notice.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/service-keys-settings.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/homecam-dashboard.tsx", import.meta.url), "utf8"),
   ]);
-  for (const text of ["말벗이 지금 대화를 할 수 없어요", "낙상 AI 확인을 할 수 없어요", "말벗이 날씨를 확인할 수 없어요",
-    "AI 확인이 빠져 정확도가 떨어질 수 있어요", "키를 확인해 주세요.", "소유자에게 키를 확인해 달라고 알려 주세요.",
+  for (const text of ["말벗이 지금 대화를 할 수 없어요", "말벗이 날씨를 확인할 수 없어요",
+    "키를 확인해 주세요.", "소유자에게 키를 확인해 달라고 알려 주세요.",
     "도 확인이 필요해요.", "키 확인하기"]) assert.ok(notice.includes(text), text);
-  // Conversation and fall AI are red, weather yellow.
+  // Conversation is red, weather yellow.
   assert.match(notice, /openai: \{[^}]*urgent: true/);
-  assert.match(notice, /fall: \{[^}]*urgent: true/);
   assert.match(notice, /kma: \{[^}]*urgent: false/);
   assert.match(notice, /\{isOwner && <button/);
   for (const text of ["쓸 수 없음", "말벗에 미리 들어 있는 팀 키를 쓸 수 없어요", "요금 한도가 찼어요.", "키가 틀렸거나 만료됐어요."]) {
