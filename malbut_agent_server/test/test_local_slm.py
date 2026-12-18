@@ -1,0 +1,344 @@
+"""Unit tests for local SLM client, addressee, fast-path router, and offline fallback."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from malbut_agent_server.config import Settings
+from malbut_agent_server.conversation import ConversationSnapshot, SQLiteConversationStore
+from malbut_agent_server.factory import build_orchestrator
+from malbut_agent_server.local_slm import (
+    LOCAL_SLM_OFFLINE_PROVIDER,
+    LOCAL_SLM_ROUTER_PROVIDER,
+    LocalSLMClient,
+    classify_addressee_local,
+    is_loopback_http_url,
+    resolve_offline_local_slm,
+    route_speech_fast_path,
+)
+from malbut_agent_server.memory import SQLiteMemoryStore
+from malbut_agent_server.orchestrator import AgentOrchestrator
+from malbut_agent_server.providers.base import AgentProvider, ProviderError
+from malbut_agent_server.providers.openai_responses import OpenAIResponsesProvider
+from malbut_agent_server.safety import SafetyPolicy
+from malbut_agent_server.schemas import (
+    AgentDecision,
+    ProviderResult,
+    RobotState,
+    SpeechAgentRequest,
+)
+from malbut_agent_server.speech_addressee import SpeechAddresseeClassifier
+from malbut_agent_server.speech_mission_policy import configure_speech_missions
+from malbut_agent_server.tools import SPEECH_MISSION_TOOLS
+
+
+def _fake_completion(text: str):
+    return {'choices': [{'message': {'content': text}}]}
+
+
+def _speech_request(
+    utterance: str,
+    *,
+    locations=('거실', '주방', '안방', '충전소'),
+    navigation_confirmation: str = '',
+    mapping_name_requested: bool = False,
+) -> SpeechAgentRequest:
+    return SpeechAgentRequest(
+        request_id='req-1',
+        user_id='owner',
+        conversation_id='conv-1',
+        turn_id='turn-1',
+        utterance=utterance,
+        robot_state=RobotState(),
+        available_tools=SPEECH_MISSION_TOOLS,
+        navigation_locations=locations,
+        navigation_confirmation=navigation_confirmation,
+        mapping_name_requested=mapping_name_requested,
+    )
+
+
+def _snapshot(turns=()):
+    return ConversationSnapshot(
+        session=SimpleNamespace(user_id='owner', status='active'),
+        turns=tuple(
+            SimpleNamespace(user_content=u, assistant_content=a) for u, a in turns
+        ),
+        summary=None,
+    )
+
+
+class _RecordingCloudProvider(AgentProvider):
+    name = 'openai-stub'
+    model = 'gpt-test'
+
+    def __init__(self, *, error=None, reply_text='클라우드 답변입니다.'):
+        self.error = error
+        self.reply_text = reply_text
+        self.calls = 0
+
+    def complete(self, request, memories, conversation_turns, tools, conversation_summary=None):
+        del request, memories, conversation_turns, tools, conversation_summary
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return ProviderResult(
+            decision=AgentDecision(type='message', message=self.reply_text),
+            provider=self.name,
+            model=self.model,
+            latency_ms=50.0,
+        )
+
+
+def _make_orchestrator(cloud_provider, local_slm, *, router=True, offline=True):
+    orch = AgentOrchestrator(
+        provider=cloud_provider,
+        memory_store=SQLiteMemoryStore(':memory:'),
+        conversation_store=SQLiteConversationStore(':memory:'),
+        safety_policy=SafetyPolicy(),
+        local_slm=local_slm,
+        local_slm_router_enabled=router,
+        local_slm_offline_enabled=offline,
+    )
+    configure_speech_missions(orch)
+    return orch
+
+
+def test_loopback_url_validation_blocks_remote_hosts():
+    assert is_loopback_http_url('http://127.0.0.1:8081')
+    assert is_loopback_http_url('http://localhost:8081')
+    assert is_loopback_http_url('http://[::1]:8081')
+    assert not is_loopback_http_url('https://127.0.0.1:8081')
+    assert not is_loopback_http_url('http://192.168.1.10:8081')
+    assert not is_loopback_http_url('http://example.com:8081')
+    with pytest.raises(ValueError):
+        LocalSLMClient(base_url='http://192.168.1.10:8081')
+
+
+def test_local_slm_circuit_breaker_opens_and_recovers():
+    now = [100.0]
+    calls = []
+
+    def transport(url, payload, timeout_s):
+        calls.append((url, timeout_s))
+        if len(calls) <= 2:
+            raise TimeoutError('connection timed out')
+        return _fake_completion('addressed')
+
+    client = LocalSLMClient(
+        failure_threshold=2,
+        recovery_timeout_seconds=10.0,
+        transport=transport,
+        clock=lambda: now[0],
+    )
+    assert client.complete_grammar(system='s', user='u', grammar='root ::= "addressed"') is None
+    assert client.health()['state'] == 'closed'
+    assert client.complete_grammar(system='s', user='u', grammar='root ::= "addressed"') is None
+    assert client.health()['state'] == 'open'
+    # Circuit open: skips transport completely without waiting.
+    assert client.complete_grammar(system='s', user='u', grammar='root ::= "addressed"') is None
+    assert len(calls) == 2
+    # After recovery cooldown, half-open probe succeeds and closes circuit.
+    now[0] += 11.0
+    assert client.health()['state'] == 'half_open'
+    res = client.complete_grammar(system='s', user='u', grammar='root ::= "addressed"')
+    assert res is not None and res[0] == 'addressed'
+    assert client.health()['state'] == 'closed'
+
+
+def test_addressee_uses_local_slm_first_and_falls_back_to_openai():
+    cloud_calls = []
+    local_responses = ['not_addressed', TimeoutError('local busy')]
+
+    def local_transport(url, payload, timeout_s):
+        item = local_responses.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return _fake_completion(item)
+
+    def cloud_transport(url, headers, payload, timeout_s):
+        cloud_calls.append(url)
+        return {
+            'status': 'completed',
+            'output': [{
+                'type': 'message', 'role': 'assistant', 'status': 'completed',
+                'content': [{'type': 'output_text', 'text': '{"decision":"addressed"}'}],
+            }],
+        }
+
+    local_client = LocalSLMClient(transport=local_transport, failure_threshold=5)
+    cloud_provider = OpenAIResponsesProvider(
+        api_key='test-key', model='gpt-test', transport=cloud_transport,
+    )
+    clf = SpeechAddresseeClassifier(cloud_provider, local_slm=local_client, local_timeout_seconds=0.5)
+    snap = _snapshot([('안녕', '안녕하세요!')])
+
+    # Local succeeds -> cloud is never called.
+    assert clf.classify('철수야 이리 와봐', snap) == 'not_addressed'
+    assert cloud_calls == []
+
+    # Local times out -> falls back to OpenAI cleanly.
+    assert clf.classify('잠깐 멈춰', snap) == 'addressed'
+    assert len(cloud_calls) == 1
+
+
+@pytest.mark.parametrize('utterance', [
+    '거실로 가지 마',
+    '멈추지 마 계속 해',
+    '거실에 갈 수 있어?',
+    '만약 주방에 가면 얼마나 걸려?',
+    '거실 갔다가 주방으로 가줘',
+    '앞에 뭐가 보여?',
+    '오늘 수원 날씨 어때?',
+    '홈캠 켜져 있어?',
+    '새 지도 만들어줘',
+    '왼쪽으로 조금만 돌아줘',
+    '내일 아침에 순찰해줘',
+])
+def test_fast_path_prefilter_defers_traps_and_complex_turns_to_cloud(utterance):
+    def must_not_call(*args, **kwargs):
+        raise AssertionError('Prefilter should have deferred directly to cloud')
+
+    client = LocalSLMClient(transport=must_not_call)
+    req = _speech_request(utterance)
+    assert route_speech_fast_path(client, req, SPEECH_MISSION_TOOLS) is None
+
+
+@pytest.mark.parametrize('utterance,label,expected_tool,expected_args', [
+    ('멈춰', 'stop', 'cancel_voice_mission', {}),
+    ('따라오지 마', 'stop', 'cancel_voice_mission', {}),
+    ('나 따라와', 'follow', 'request_follow_person', {}),
+    ('가볍게 순찰해줘', 'patrol:light', 'request_patrol', {'thoroughness': 'light'}),
+    ('집 한 바퀴 순찰해줘', 'patrol:normal', 'request_patrol', {'thoroughness': 'normal'}),
+    ('구석구석 순찰해줘', 'patrol:thorough', 'request_patrol', {'thoroughness': 'thorough'}),
+    ('거실로 가줘', 'nav:거실', 'request_navigation', {'location': '거실'}),
+    ('현재 위치 잡아줘', 'reloc:auto', 'request_relocalization', {'method': 'auto'}),
+    ('로봇 복구해줘', 'recovery', 'request_recovery', {}),
+    ('수동 조작 켜줘', 'manual', 'request_manual_control', {}),
+])
+def test_orchestrator_fast_path_routes_simple_commands_through_safety_policy(
+    utterance, label, expected_tool, expected_args,
+):
+    cloud = _RecordingCloudProvider()
+    local_client = LocalSLMClient(transport=lambda u, p, t: _fake_completion(label))
+    orch = _make_orchestrator(cloud, local_client)
+    try:
+        session = orch.conversation_store.resume_or_create('owner')
+        req = SpeechAgentRequest(
+            request_id='req-fp',
+            user_id='owner',
+            conversation_id=session.conversation_id,
+            turn_id='turn-fp',
+            utterance=utterance,
+            robot_state=RobotState(),
+            available_tools=SPEECH_MISSION_TOOLS,
+            navigation_locations=('거실', '주방', '안방', '충전소'),
+        )
+        result = orch.handle(req)
+        assert cloud.calls == 0
+        assert result.provider_result.provider == LOCAL_SLM_ROUTER_PROVIDER
+        assert result.decision.type == 'tool_call'
+        assert result.decision.tool_name == expected_tool
+        assert result.decision.arguments == expected_args
+        assert result.safety.allowed is True
+    finally:
+        orch.close()
+
+
+def test_orchestrator_fast_path_cloud_label_falls_through_to_cloud():
+    cloud = _RecordingCloudProvider(reply_text='화장실은 지도에 없어요.')
+    local_client = LocalSLMClient(transport=lambda u, p, t: _fake_completion('cloud'))
+    orch = _make_orchestrator(cloud, local_client)
+    try:
+        session = orch.conversation_store.resume_or_create('owner')
+        req = SpeechAgentRequest(
+            request_id='req-cloud',
+            user_id='owner',
+            conversation_id=session.conversation_id,
+            turn_id='turn-cloud',
+            utterance='화장실로 가줘',
+            robot_state=RobotState(),
+            available_tools=SPEECH_MISSION_TOOLS,
+            navigation_locations=('거실', '주방'),
+        )
+        result = orch.handle(req)
+        assert cloud.calls == 1
+        assert result.provider_result.provider == 'openai-stub'
+        assert result.decision.message == '화장실은 지도에 없어요.'
+    finally:
+        orch.close()
+
+
+def test_orchestrator_offline_uses_regex_first_then_local_slm_for_natural_commands_and_replies():
+    cloud = _RecordingCloudProvider(error=ProviderError('network unreachable'))
+    responses = [
+        'ACTION: patrol:normal\nREPLY: 집을 한 바퀴 둘러볼게요.',
+        'ACTION: reply\nREPLY: 인터넷이 연결되어 있지 않아 날씨를 확인할 수 없어요.',
+    ]
+    local_calls = []
+
+    def local_transport(url, payload, timeout_s):
+        local_calls.append(payload['messages'][1]['content'])
+        return _fake_completion(responses.pop(0))
+
+    local_client = LocalSLMClient(transport=local_transport)
+    # Disable fast-path router so we exercise the cloud outage -> offline fallback path directly.
+    orch = _make_orchestrator(cloud, local_client, router=False, offline=True)
+    try:
+        session = orch.conversation_store.resume_or_create('owner')
+
+        # 1) Emergency stop still handled by 0ms deterministic regex (local SLM not called).
+        res_stop = orch.handle(SpeechAgentRequest(
+            request_id='req-stop', user_id='owner', conversation_id=session.conversation_id,
+            turn_id='turn-stop', utterance='멈춰', robot_state=RobotState(),
+            available_tools=SPEECH_MISSION_TOOLS, navigation_locations=('거실', '충전소'),
+        ))
+        assert res_stop.provider_result.provider == 'malbut-offline-safety'
+        assert res_stop.decision.tool_name == 'cancel_voice_mission'
+        assert local_calls == []
+
+        # 2) Natural phrasing missed by regex -> handled by local SLM offline tool proposal.
+        res_patrol = orch.handle(SpeechAgentRequest(
+            request_id='req-patrol', user_id='owner', conversation_id=session.conversation_id,
+            turn_id='turn-patrol', utterance='집에 별일 없나 한 바퀴 둘러봐',
+            robot_state=RobotState(), available_tools=SPEECH_MISSION_TOOLS,
+            navigation_locations=('거실', '충전소'),
+        ))
+        assert res_patrol.provider_result.provider == LOCAL_SLM_OFFLINE_PROVIDER
+        assert res_patrol.decision.type == 'tool_call'
+        assert res_patrol.decision.tool_name == 'request_patrol'
+        assert res_patrol.decision.arguments == {'thoroughness': 'normal'}
+        assert res_patrol.safety.allowed is True
+
+        # 3) Internet-dependent query -> local SLM gives polite Korean offline reply.
+        res_weather = orch.handle(SpeechAgentRequest(
+            request_id='req-weather', user_id='owner', conversation_id=session.conversation_id,
+            turn_id='turn-weather', utterance='오늘 서울 날씨 알려줘',
+            robot_state=RobotState(), available_tools=SPEECH_MISSION_TOOLS,
+            navigation_locations=('거실', '충전소'),
+        ))
+        assert res_weather.provider_result.provider == LOCAL_SLM_OFFLINE_PROVIDER
+        assert res_weather.decision.type == 'message'
+        assert '인터넷' in res_weather.decision.message
+    finally:
+        orch.close()
+
+
+def test_settings_and_factory_wire_local_slm_cleanly():
+    settings = Settings.from_env({
+        'MALBUT_AGENT_PROVIDER': 'mock',
+        'MALBUT_LOCAL_SLM_ENABLED': 'true',
+        'MALBUT_LOCAL_SLM_BASE_URL': 'http://127.0.0.1:8081',
+        'MALBUT_LOCAL_SLM_MODEL': 'Qwen3.5-2B-Q4_K_M',
+    })
+    settings.validate_for_dialogue(require_api_key=False)
+    runtime = build_orchestrator(settings, http_server=False)
+    try:
+        assert runtime.local_slm is not None
+        assert runtime.speech_addressee.local_slm is runtime.local_slm
+        assert runtime.local_slm_router_enabled is True
+        assert runtime.local_slm_offline_enabled is True
+        health = runtime.provider_health()
+        assert health['local_slm']['state'] == 'closed'
+        assert health['local_slm']['model'] == 'Qwen3.5-2B-Q4_K_M'
+    finally:
+        runtime.close()

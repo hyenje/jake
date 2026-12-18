@@ -1,7 +1,7 @@
 """Top-level mixin backing the ROS CommunicationNode lifecycle."""
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, is_dataclass, replace
 import time
 from typing import Any, Callable, Dict, Optional
 from uuid import uuid4
@@ -158,6 +158,28 @@ class CommunicationNodeCore:
         ).value
         if type(prefetch_enabled) is not bool:
             raise ValueError('speech_prefetch_enabled must be a boolean')
+        local_slm_overrides: Dict[str, Any] = {}
+        for param_name in (
+            'local_slm_enabled',
+            'local_slm_base_url',
+            'local_slm_model',
+            'local_slm_addressee_enabled',
+            'local_slm_router_enabled',
+            'local_slm_offline_enabled',
+            'local_slm_addressee_timeout_seconds',
+            'local_slm_router_timeout_seconds',
+            'local_slm_offline_timeout_seconds',
+        ):
+            if hasattr(settings, param_name):
+                local_slm_overrides[param_name] = node.declare_parameter(
+                    param_name,
+                    getattr(settings, param_name),
+                    ParameterDescriptor(read_only=True),
+                ).value
+        if local_slm_overrides and is_dataclass(settings):
+            settings = replace(settings, **local_slm_overrides)
+            settings.validate_for_dialogue(require_api_key=False)
+            self._settings = settings
         qos = deps.qos_profile_cls(
             history=deps.history_policy.KEEP_LAST, depth=10,
             reliability=deps.reliability_policy.RELIABLE,

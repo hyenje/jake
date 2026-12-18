@@ -16,6 +16,7 @@ from malbut_agent_server.gateway import (
 from malbut_agent_server.memory import SQLiteMemoryStore
 from malbut_agent_server.memory_source_review import MemorySourceReviewer
 from malbut_agent_server.orchestrator import AgentOrchestrator
+from malbut_agent_server.local_slm import LocalSLMClient
 from malbut_agent_server.providers.base import AgentProvider, accepts_memory_context
 from malbut_agent_server.providers.mock import MockProvider
 from malbut_agent_server.service_keys import ManagedKey, key_dir
@@ -211,6 +212,7 @@ def build_orchestrator(
     conversation_store = None
     story_memory = None
     context_compactor = None
+    local_slm = None
     try:
         conversation_store = SQLiteConversationStore(
             settings.database_path,
@@ -268,12 +270,22 @@ def build_orchestrator(
                 provider, story_memory, on_demand_speech=settings.provider == 'openai',
             )
             provider = story_provider
+        if settings.local_slm_enabled:
+            local_slm = LocalSLMClient(
+                base_url=settings.local_slm_base_url,
+                model=settings.local_slm_model,
+            )
         speech_addressee = SpeechAddresseeClassifier(
             _openai_adapter(
                 settings,
                 settings.openai_general_model or settings.openai_model,
                 include_reasoning=False,
             ) if settings.provider == 'openai' else None,
+            local_slm=(
+                local_slm if (local_slm is not None and settings.local_slm_addressee_enabled)
+                else None
+            ),
+            local_timeout_seconds=settings.local_slm_addressee_timeout_seconds,
         )
         context_compactor = None
         if settings.provider == 'openai':
@@ -315,6 +327,11 @@ def build_orchestrator(
                 settings.offline_safety_fallback_enabled
             ),
             offline_stop_timeout_seconds=settings.offline_stop_timeout_seconds,
+            local_slm=local_slm,
+            local_slm_router_enabled=settings.local_slm_router_enabled,
+            local_slm_offline_enabled=settings.local_slm_offline_enabled,
+            local_slm_router_timeout_seconds=settings.local_slm_router_timeout_seconds,
+            local_slm_offline_timeout_seconds=settings.local_slm_offline_timeout_seconds,
         )
         runtime.speech_addressee = speech_addressee
         from malbut_agent_server.homecam_query import HomecamQueryClient, configure_homecam_queries
@@ -332,6 +349,8 @@ def build_orchestrator(
             runtime.companion_service = build_companion_service(settings)
         return runtime
     except Exception:
+        if local_slm is not None:
+            local_slm.close()
         if story_memory is not None:
             story_memory.close()
         if context_compactor is not None:

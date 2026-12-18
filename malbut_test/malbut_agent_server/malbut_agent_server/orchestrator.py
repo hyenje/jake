@@ -32,6 +32,10 @@ from malbut_agent_server.gateway import (
     CapabilityRegistry,
     production_registry,
 )
+from malbut_agent_server.local_slm import (
+    resolve_offline_local_slm,
+    route_speech_fast_path,
+)
 from malbut_agent_server.memory import SQLiteMemoryStore
 from malbut_agent_server.offline_fallback import (
     DEFAULT_OFFLINE_STOP_TIMEOUT_SECONDS,
@@ -124,6 +128,11 @@ class AgentOrchestrator:
         turn_metrics: TurnWaterfallRecorder | None = None,
         offline_safety_fallback_enabled: bool = True,
         offline_stop_timeout_seconds: float = DEFAULT_OFFLINE_STOP_TIMEOUT_SECONDS,
+        local_slm=None,
+        local_slm_router_enabled: bool = False,
+        local_slm_offline_enabled: bool = False,
+        local_slm_router_timeout_seconds: float = 0.8,
+        local_slm_offline_timeout_seconds: float = 3.0,
     ) -> None:
         """Initialize provider, memory, session, and safety services."""
         if memory_limit < 1 or memory_limit > 10:
@@ -183,6 +192,11 @@ class AgentOrchestrator:
             )
         self.offline_safety_fallback_enabled = offline_safety_fallback_enabled
         self.offline_stop_timeout_seconds = float(offline_stop_timeout_seconds)
+        self.local_slm = local_slm
+        self.local_slm_router_enabled = bool(local_slm_router_enabled)
+        self.local_slm_offline_enabled = bool(local_slm_offline_enabled)
+        self.local_slm_router_timeout_seconds = float(local_slm_router_timeout_seconds)
+        self.local_slm_offline_timeout_seconds = float(local_slm_offline_timeout_seconds)
         self._closed = False
         self._deferred_conversation_recovery = recover_abandoned_turns(conversation_store)
 
@@ -195,7 +209,10 @@ class AgentOrchestrator:
 
     def provider_health(self) -> Dict[str, Any]:
         """Return content-free circuit states for observability boundaries."""
-        return provider_circuit_summary(self.provider)
+        summary = provider_circuit_summary(self.provider)
+        if self.local_slm is not None:
+            summary['local_slm'] = self.local_slm.health()
+        return summary
 
     def stop_background_memory(self):
         """Drain the owned worker before callers close the shared stores."""
@@ -242,6 +259,7 @@ class AgentOrchestrator:
                 getattr(getattr(self, 'speech_addressee', None), 'provider', None),
                 getattr(self, 'companion_provider', None),
                 getattr(self, 'homecam_executor', None),
+                self.local_slm,
             )
         finally:
             try:
@@ -672,6 +690,16 @@ class AgentOrchestrator:
                 and not memory_snapshot.source.get('settings_edit')
                 and not explicit_memory_management(request.utterance)
             )
+            allow_local_router = (
+                self.local_slm is not None
+                and self.local_slm_router_enabled
+                and isinstance(model_request, SpeechAgentRequest)
+                and not model_request.mapping_name_requested
+                and not model_request.navigation_confirmation
+                and memory_snapshot.pending is None
+                and not memory_snapshot.source.get('settings_edit')
+                and not explicit_memory_management(request.utterance)
+            )
             use_stop_budget = (
                 allow_offline_fallback
                 and 'cancel_voice_mission' in model_request.available_tools
@@ -684,42 +712,87 @@ class AgentOrchestrator:
                 else nullcontext()
             )
             with (trace.measure('provider_ms') if trace is not None else nullcontext()), budget_ctx:
-                try:
-                    provider_result = self.provider.complete(
-                        model_request,
-                        memories,
-                        copy.deepcopy(list(conversation_turns)),
-                        tool_specs,
-                        conversation_summary=copy.deepcopy(
-                            conversation_summary
-                        ),
-                        **memory_arguments,
-                    )
-                except (ProviderError, TimeoutError, OSError):
-                    if not allow_offline_fallback:
-                        raise
-                    offline_result = resolve_offline_speech_fallback(
+                local_routed = (
+                    route_speech_fast_path(
+                        self.local_slm,
                         model_request,
                         model_request.available_tools,
+                        timeout_s=self.local_slm_router_timeout_seconds,
                     )
-                    if offline_result is None:
-                        raise
-                    provider_result = offline_result
+                    if allow_local_router
+                    else None
+                )
+                if local_routed is not None:
+                    provider_result = local_routed
                     if trace is not None:
-                        trace.set_flag('offline_fallback', True)
+                        trace.set_flag('local_slm_router', True)
                 else:
-                    if allow_offline_fallback and is_provider_outage_result(provider_result):
+                    try:
+                        provider_result = self.provider.complete(
+                            model_request,
+                            memories,
+                            copy.deepcopy(list(conversation_turns)),
+                            tool_specs,
+                            conversation_summary=copy.deepcopy(
+                                conversation_summary
+                            ),
+                            **memory_arguments,
+                        )
+                    except (ProviderError, TimeoutError, OSError):
+                        if not allow_offline_fallback:
+                            raise
                         offline_result = resolve_offline_speech_fallback(
                             model_request,
                             model_request.available_tools,
                         )
-                        if offline_result is not None:
-                            provider_result = replace(
-                                offline_result,
-                                latency_ms=provider_result.latency_ms,
+                        used_local_slm_offline = False
+                        if (
+                            offline_result is None
+                            and self.local_slm is not None
+                            and self.local_slm_offline_enabled
+                        ):
+                            offline_result = resolve_offline_local_slm(
+                                self.local_slm,
+                                model_request,
+                                model_request.available_tools,
+                                timeout_s=self.local_slm_offline_timeout_seconds,
                             )
-                            if trace is not None:
-                                trace.set_flag('offline_fallback', True)
+                            used_local_slm_offline = offline_result is not None
+                        if offline_result is None:
+                            raise
+                        provider_result = offline_result
+                        if trace is not None:
+                            trace.set_flag('offline_fallback', True)
+                            if used_local_slm_offline:
+                                trace.set_flag('local_slm_offline', True)
+                    else:
+                        if allow_offline_fallback and is_provider_outage_result(provider_result):
+                            offline_result = resolve_offline_speech_fallback(
+                                model_request,
+                                model_request.available_tools,
+                            )
+                            used_local_slm_offline = False
+                            if (
+                                offline_result is None
+                                and self.local_slm is not None
+                                and self.local_slm_offline_enabled
+                            ):
+                                offline_result = resolve_offline_local_slm(
+                                    self.local_slm,
+                                    model_request,
+                                    model_request.available_tools,
+                                    timeout_s=self.local_slm_offline_timeout_seconds,
+                                )
+                                used_local_slm_offline = offline_result is not None
+                            if offline_result is not None:
+                                provider_result = replace(
+                                    offline_result,
+                                    latency_ms=provider_result.latency_ms,
+                                )
+                                if trace is not None:
+                                    trace.set_flag('offline_fallback', True)
+                                    if used_local_slm_offline:
+                                        trace.set_flag('local_slm_offline', True)
             if memory_snapshot.facts_deferred:
                 memories = memory_snapshot.memories
         else:

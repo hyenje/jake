@@ -73,19 +73,36 @@ def _decision(response):
 
 
 class SpeechAddresseeClassifier:
-    """Reuse a configured raw OpenAI adapter; unsupported providers abstain."""
+    """Classify barge-in addressee via local SLM first, falling back to OpenAI."""
 
-    def __init__(self, provider=None):
+    def __init__(self, provider=None, *, local_slm=None, local_timeout_seconds: float = 0.8):
         self.provider = provider
+        self.local_slm = local_slm
+        self.local_timeout_seconds = float(local_timeout_seconds)
 
     def classify(self, text, snapshot):
         """Make one bounded classification request; every failure is unknown."""
-        provider = self.provider
-        if (not isinstance(provider, OpenAIResponsesProvider)
-                or not isinstance(snapshot, ConversationSnapshot)
+        if (not isinstance(snapshot, ConversationSnapshot)
                 or getattr(snapshot.session, 'status', None) != 'active'
                 or not isinstance(text, str) or not text.strip()
                 or len(text) > MAX_SPEECH_TRANSCRIPT_LENGTH):
+            return 'unknown'
+        if self.local_slm is not None:
+            try:
+                from malbut_agent_server.local_slm import classify_addressee_local
+
+                local_decision = classify_addressee_local(
+                    self.local_slm,
+                    text,
+                    snapshot,
+                    timeout_s=self.local_timeout_seconds,
+                )
+                if local_decision in DECISIONS:
+                    return local_decision
+            except Exception:
+                pass
+        provider = self.provider
+        if not isinstance(provider, OpenAIResponsesProvider):
             return 'unknown'
         try:
             history = [

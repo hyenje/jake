@@ -10,6 +10,11 @@ from malbut_agent_server.endpoint_policy import (
     OFFICIAL_OPENAI_BASE_URL,
     is_official_openai_base_url,
 )
+from malbut_agent_server.local_slm import (
+    DEFAULT_LOCAL_SLM_BASE_URL,
+    DEFAULT_LOCAL_SLM_MODEL,
+    is_loopback_http_url,
+)
 from malbut_agent_server.providers.openai_responses import (
     REASONING_EFFORTS,
 )
@@ -174,6 +179,15 @@ class Settings:
     offline_safety_fallback_enabled: bool = True
     offline_stop_timeout_seconds: float = 3.0
     openai_fast_turn_reasoning_effort: str = 'none'
+    local_slm_enabled: bool = False
+    local_slm_base_url: str = DEFAULT_LOCAL_SLM_BASE_URL
+    local_slm_model: str = DEFAULT_LOCAL_SLM_MODEL
+    local_slm_addressee_enabled: bool = True
+    local_slm_router_enabled: bool = True
+    local_slm_offline_enabled: bool = True
+    local_slm_addressee_timeout_seconds: float = 0.8
+    local_slm_router_timeout_seconds: float = 0.8
+    local_slm_offline_timeout_seconds: float = 3.0
 
     def __repr__(self) -> str:
         """Return safe diagnostics with every credential redacted."""
@@ -226,7 +240,10 @@ class Settings:
             f'openai_general_model={self.openai_general_model!r}, '
             f'openai_summary_model={self.openai_summary_model!r}, '
             'openai_summary_reasoning_effort='
-            f'{self.openai_summary_reasoning_effort!r})'
+            f'{self.openai_summary_reasoning_effort!r}, '
+            f'local_slm_enabled={self.local_slm_enabled!r}, '
+            f'local_slm_base_url={self.local_slm_base_url!r}, '
+            f'local_slm_model={self.local_slm_model!r})'
         )
 
     @classmethod
@@ -501,6 +518,55 @@ class Settings:
                 'OPENAI_SUMMARY_REASONING_EFFORT',
                 'low',
             ).strip().lower(),
+            local_slm_enabled=_env_bool(
+                source,
+                'MALBUT_LOCAL_SLM_ENABLED',
+                default=False,
+            ),
+            local_slm_base_url=source.get(
+                'MALBUT_LOCAL_SLM_BASE_URL',
+                DEFAULT_LOCAL_SLM_BASE_URL,
+            ).strip(),
+            local_slm_model=source.get(
+                'MALBUT_LOCAL_SLM_MODEL',
+                DEFAULT_LOCAL_SLM_MODEL,
+            ).strip(),
+            local_slm_addressee_enabled=_env_bool(
+                source,
+                'MALBUT_LOCAL_SLM_ADDRESSEE_ENABLED',
+                default=True,
+            ),
+            local_slm_router_enabled=_env_bool(
+                source,
+                'MALBUT_LOCAL_SLM_ROUTER_ENABLED',
+                default=True,
+            ),
+            local_slm_offline_enabled=_env_bool(
+                source,
+                'MALBUT_LOCAL_SLM_OFFLINE_ENABLED',
+                default=True,
+            ),
+            local_slm_addressee_timeout_seconds=_env_float(
+                source,
+                'MALBUT_LOCAL_SLM_ADDRESSEE_TIMEOUT_SECONDS',
+                0.8,
+                0.1,
+                15.0,
+            ),
+            local_slm_router_timeout_seconds=_env_float(
+                source,
+                'MALBUT_LOCAL_SLM_ROUTER_TIMEOUT_SECONDS',
+                0.8,
+                0.1,
+                15.0,
+            ),
+            local_slm_offline_timeout_seconds=_env_float(
+                source,
+                'MALBUT_LOCAL_SLM_OFFLINE_TIMEOUT_SECONDS',
+                3.0,
+                0.2,
+                15.0,
+            ),
         )
 
     def validate_for_server(self) -> None:
@@ -543,6 +609,31 @@ class Settings:
             raise ValueError(
                 'MALBUT_AGENT_OFFLINE_STOP_TIMEOUT_SECONDS must be between 0.5 and 15.0'
             )
+        for attr, env_name in (
+            ('local_slm_enabled', 'MALBUT_LOCAL_SLM_ENABLED'),
+            ('local_slm_addressee_enabled', 'MALBUT_LOCAL_SLM_ADDRESSEE_ENABLED'),
+            ('local_slm_router_enabled', 'MALBUT_LOCAL_SLM_ROUTER_ENABLED'),
+            ('local_slm_offline_enabled', 'MALBUT_LOCAL_SLM_OFFLINE_ENABLED'),
+        ):
+            if type(getattr(self, attr)) is not bool:
+                raise ValueError(f'{env_name} must be a boolean')
+        if not is_loopback_http_url(self.local_slm_base_url):
+            raise ValueError('MALBUT_LOCAL_SLM_BASE_URL must be a loopback http:// URL')
+        if not _valid_model_id(self.local_slm_model):
+            raise ValueError('MALBUT_LOCAL_SLM_MODEL is invalid')
+        for attr, env_name in (
+            ('local_slm_addressee_timeout_seconds', 'MALBUT_LOCAL_SLM_ADDRESSEE_TIMEOUT_SECONDS'),
+            ('local_slm_router_timeout_seconds', 'MALBUT_LOCAL_SLM_ROUTER_TIMEOUT_SECONDS'),
+            ('local_slm_offline_timeout_seconds', 'MALBUT_LOCAL_SLM_OFFLINE_TIMEOUT_SECONDS'),
+        ):
+            timeout_val = getattr(self, attr)
+            if (
+                isinstance(timeout_val, bool)
+                or not isinstance(timeout_val, (int, float))
+                or not math.isfinite(float(timeout_val))
+                or not (0.1 <= float(timeout_val) <= 15.0)
+            ):
+                raise ValueError(f'{env_name} must be between 0.1 and 15.0')
         if self.provider not in SUPPORTED_PROVIDERS:
             raise ValueError('MALBUT_AGENT_PROVIDER is unsupported')
         if self.tool_mode not in SUPPORTED_TOOL_MODES:

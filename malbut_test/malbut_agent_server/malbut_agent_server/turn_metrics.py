@@ -56,6 +56,8 @@ _ALLOWED_FLAGS = frozenset({
     'delivery_before_save',
     'prefetch_hit',
     'offline_fallback',
+    'local_slm_router',
+    'local_slm_offline',
 })
 
 _current_trace: ContextVar[Optional['TurnWaterfallTrace']] = ContextVar(
