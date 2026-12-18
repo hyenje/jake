@@ -103,7 +103,7 @@ def test_revocation_during_memory_work_prevents_encoding():
     payload = OpenAIResponsesProvider('offline-key', 'offline').build_payload(
         make_request(pending), [], [], [])
     assert isinstance(payload['input'], str)
-    assert image_context(payload)['image']['reason'] == 'cloud_consent_required'
+    assert image_context(payload)['image']['reason'] == 'camera_disabled'
 
 
 @pytest.mark.parametrize('mode', ['automatic_extraction', 'source_review'])
