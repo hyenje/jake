@@ -117,6 +117,15 @@ def test_rai_fields_append_after_legacy_positional_contract() -> None:
         'offline_safety_fallback_enabled',
         'offline_stop_timeout_seconds',
         'openai_fast_turn_reasoning_effort',
+        'local_slm_enabled',
+        'local_slm_base_url',
+        'local_slm_model',
+        'local_slm_addressee_enabled',
+        'local_slm_router_enabled',
+        'local_slm_offline_enabled',
+        'local_slm_addressee_timeout_seconds',
+        'local_slm_router_timeout_seconds',
+        'local_slm_offline_timeout_seconds',
     )
 
 
