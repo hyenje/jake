@@ -22,7 +22,9 @@ from urllib.parse import urlparse
 from malbut_agent_server.conversation import ConversationSnapshot
 from malbut_agent_server.offline_fallback import (
     _compact,
+    _DOCK_LOCATION_KEYS,
     _is_disqualified_utterance,
+    _location_aliases,
     _NEGATED_STOP_MARKERS,
     _NEGATION_MARKERS,
 )
@@ -74,6 +76,7 @@ _CLOUD_ONLY_MARKERS = (
     '지도만들', '지도작성', '새지도', '맵만들',
     '조금', '살짝', '왼쪽', '오른쪽', '앞으로', '뒤로', '후진', '회전', '돌아줘', '돌려',
     '몇시', '이름', '별명', '좋아하', '기분',
+    '갔다가', '왔다가', '들렀다가', '거쳐',
 )
 _EXPLICIT_STOP_NEGATIONS = (
     '따라오지마', '그만따라와', '움직이지마', '순찰하지마',
@@ -138,6 +141,45 @@ def _sanitize_locations(locations: Optional[Sequence[str]]) -> Tuple[str, ...]:
         if len(cleaned) >= 32:
             break
     return tuple(cleaned)
+
+
+def _is_navigation_location_grounded(utterance: str, location: str) -> bool:
+    """Verify a proposed navigation destination (or known alias) appears in the utterance."""
+    compact_utt = _compact(utterance)
+    if not compact_utt or not isinstance(location, str) or not location.strip():
+        return False
+    for alias in _location_aliases(location):
+        compact_alias = _compact(alias)
+        if compact_alias and compact_alias in compact_utt:
+            return True
+    normalized_loc = unicodedata.normalize('NFKC', location).casefold().strip()
+    if (
+        normalized_loc in _DOCK_LOCATION_KEYS
+        or '충전' in _compact(location)
+    ) and ('충전' in compact_utt or 'charge' in compact_utt):
+        return True
+    return False
+
+
+def _is_single_grounded_navigation(
+    utterance: str,
+    target_location: str,
+    all_locations: Sequence[str],
+) -> bool:
+    """Ensure target_location is grounded and no distinct second room is also named."""
+    if not _is_navigation_location_grounded(utterance, target_location):
+        return False
+    compact_target = _compact(target_location)
+    for other in all_locations:
+        if other == target_location:
+            continue
+        if not _is_navigation_location_grounded(utterance, other):
+            continue
+        compact_other = _compact(other)
+        if compact_other in compact_target or compact_target in compact_other:
+            continue
+        return False
+    return True
 
 
 class LocalSLMClient:
@@ -398,6 +440,29 @@ def _build_router_prompt_and_grammar(
         label_map['manual'] = ('request_manual_control', {})
         label_lines.append('- manual: 수동 조작 시작')
 
+    positive_examples = [
+        ('stop', '"멈춰" -> stop'),
+        ('stop', '"따라오지 마" -> stop'),
+        ('follow', '"나 따라와" -> follow'),
+        ('patrol:light', '"가볍게 순찰해줘" -> patrol:light'),
+        ('patrol:normal', '"집 한 바퀴 순찰해줘" -> patrol:normal'),
+        ('patrol:thorough', '"구석구석 꼼꼼히 순찰해줘" -> patrol:thorough'),
+        ('reloc:auto', '"현재 위치 잡아줘" -> reloc:auto'),
+        ('recovery', '"로봇 복구해줘" -> recovery'),
+    ]
+    example_lines = [line for key, line in positive_examples if key in label_map]
+    if locations and 'request_navigation' in tool_set:
+        first_room = locations[0]
+        example_lines.append(f'"{first_room}으로 가줘" -> nav:{first_room}')
+    example_lines.extend([
+        '"거실로 가지 마" -> cloud',
+        '"멈추지 마 계속 해" -> cloud',
+        '"거실에 갈 수 있어?" -> cloud',
+        '"거실 갔다가 주방 가줘" -> cloud',
+        '"화장실로 가줘" -> cloud',
+        '"안녕 기분 어때?" -> cloud',
+        '"이리 와" -> cloud',
+    ])
     system = (
         "당신은 가정용 로봇 제이크의 초저지연 명령 분류기입니다.\n"
         "발화가 즉시 실행 가능한 단순 제어 명령이면 아래 라벨 중 딱 하나를, "
@@ -405,25 +470,9 @@ def _build_router_prompt_and_grammar(
         "라벨 목록:\n"
         + '\n'.join(label_lines)
         + "\n- cloud: 그 외 모든 발화 (확실하지 않으면 무조건 cloud!)\n\n"
-        '예시:\n'
-        '"멈춰" -> stop\n'
-        '"따라오지 마" -> stop\n'
-        '"나 따라와" -> follow\n'
-        '"가볍게 순찰해줘" -> patrol:light\n'
-        '"집 한 바퀴 순찰해줘" -> patrol:normal\n'
-        '"구석구석 꼼꼼히 순찰해줘" -> patrol:thorough\n'
-        '"현재 위치 잡아줘" -> reloc:auto\n'
-        '"로봇 복구해줘" -> recovery\n'
-        '"거실로 가지 마" -> cloud\n'
-        '"멈추지 마 계속 해" -> cloud\n'
-        '"거실에 갈 수 있어?" -> cloud\n'
-        '"화장실로 가줘" -> cloud\n'
-        '"안녕 기분 어때?" -> cloud\n'
-        '"이리 와" -> cloud'
+        "예시:\n"
+        + '\n'.join(example_lines)
     )
-    if locations:
-        first_room = locations[0]
-        system += f'\n"{first_room}으로 가줘" -> nav:{first_room}'
 
     choices = ['"cloud"'] + [_gbnf_quote(label) for label in label_map]
     grammar = 'root ::= ' + ' | '.join(choices)
@@ -462,6 +511,15 @@ def route_speech_fast_path(
     tool_name, arguments = label_map[label]
     if tool_name not in tool_set:
         return None
+    if (
+        tool_name == 'request_navigation'
+        and not _is_single_grounded_navigation(
+            request.utterance,
+            str(arguments.get('location', '')),
+            locations,
+        )
+    ):
+        return None
     decision = AgentDecision(
         type='tool_call',
         message=_TOOL_PROPOSAL_MESSAGES.get(tool_name, 'Manager에 작업 실행을 요청할게요.'),
@@ -485,6 +543,97 @@ def _clean_offline_reply(text: str) -> str:
     if len(cleaned) > 220:
         cleaned = cleaned[:220].rstrip()
     return cleaned
+
+
+def _build_offline_prompt_and_grammar(
+    label_map: Dict[str, Tuple[str, Dict[str, Any]]],
+    locations: Tuple[str, ...],
+) -> Tuple[str, str]:
+    label_lines = []
+    if 'stop' in label_map:
+        label_lines.append('- stop: 멈춤/기다림/정지/취소')
+    if 'follow' in label_map:
+        label_lines.append('- follow: 사람 따라오기/따라가기')
+    if 'patrol:normal' in label_map:
+        label_lines.append(
+            '- patrol:light / patrol:normal / patrol:thorough: '
+            '집 순찰/둘러보기 (기본 normal, 가볍게=light, 꼼꼼히=thorough)'
+        )
+    nav_locs = [loc for loc in locations if f'nav:{loc}' in label_map]
+    if nav_locs:
+        nav_labels = ' / '.join(f'nav:{loc}' for loc in nav_locs)
+        label_lines.append(
+            f'- {nav_labels}: 등록된 방 이동 또는 충전소 복귀 (목록 외 장소는 reply)'
+        )
+    if 'reloc:auto' in label_map:
+        label_lines.append('- reloc:auto: 현재 위치 확인/보정')
+    if 'recovery' in label_map:
+        label_lines.append('- recovery: 로봇 복구')
+    label_lines.append(
+        '- reply: 일반 대화(인터넷 언급 없이 발화에 맞춰 친절한 1문장 응답), '
+        '미등록 장소 안내, 또는 날씨·뉴스·검색 등 실시간 정보 질문'
+        '(인터넷이 연결되지 않아 확인할 수 없다고만 1문장으로 정중히 안내, 내용은 절대 지어내지 마세요)'
+    )
+
+    examples = []
+    if 'stop' in label_map:
+        examples.append(
+            '입력: "거기 잠깐 서 있어"\nACTION: stop\nREPLY: 잠시 멈춰 있을게요.'
+        )
+    if 'follow' in label_map:
+        examples.append(
+            '입력: "내 뒤로 따라와"\nACTION: follow\nREPLY: 지금 따라갈게요.'
+        )
+    if 'patrol:normal' in label_map:
+        examples.append(
+            '입력: "집 안 한번 쭉 봐줘"\nACTION: patrol:normal\nREPLY: 집을 한 바퀴 순찰할게요.'
+        )
+    if nav_locs:
+        non_dock = [
+            loc for loc in nav_locs
+            if unicodedata.normalize('NFKC', loc).casefold().strip() not in _DOCK_LOCATION_KEYS
+            and '충전' not in _compact(loc)
+        ]
+        dock = [loc for loc in nav_locs if loc not in non_dock]
+        if non_dock:
+            first_room = non_dock[0]
+            examples.append(
+                f'입력: "{first_room}으로 와줘"\nACTION: nav:{first_room}\nREPLY: {first_room}으로 이동할게요.'
+            )
+        if dock:
+            dock_room = dock[0]
+            examples.append(
+                f'입력: "충전 좀 하고 와"\nACTION: nav:{dock_room}\nREPLY: {dock_room}으로 이동할게요.'
+            )
+        examples.append(
+            '입력: "옥상으로 가줘"\nACTION: reply\nREPLY: 옥상은 등록된 방이 아니라서 이동할 수 없어요.'
+        )
+    examples.append(
+        '입력: "내일 비 와?"\nACTION: reply\nREPLY: 지금은 인터넷이 끊겨 있어 날씨를 확인할 수 없어요.'
+    )
+    examples.append(
+        '입력: "제이크야 안녕"\nACTION: reply\nREPLY: 안녕하세요! 오늘 어떤 이야기를 나눠볼까요?'
+    )
+
+    room_text = ', '.join(nav_locs) if nav_locs else '없음'
+    action_choices = ['"reply"'] + [_gbnf_quote(k) for k in label_map]
+    system = (
+        "당신은 현재 인터넷이 끊긴 오프라인 상태의 가정용 로봇 '제이크'입니다.\n"
+        f"등록된 방: {room_text}.\n"
+        "반드시 아래 두 줄 형식으로만 답하세요:\n"
+        "ACTION: <허용된 라벨>\n"
+        "REPLY: <자연스럽고 짧은 존댓말 1문장 한국어 안내>\n\n"
+        "허용된 ACTION 라벨:\n"
+        + '\n'.join(label_lines)
+        + "\n\n예시:\n"
+        + '\n\n'.join(examples)
+    )
+    grammar = (
+        'root ::= "ACTION: " action "\\nREPLY: " reply\n'
+        'action ::= ' + ' | '.join(action_choices) + '\n'
+        'reply ::= [^\\n]{4,120}\n'
+    )
+    return system, grammar
 
 
 def resolve_offline_local_slm(
@@ -532,30 +681,13 @@ def resolve_offline_local_slm(
             if 'request_recovery' in tool_set:
                 label_map['recovery'] = ('request_recovery', {})
 
-    room_text = ', '.join(locations) if locations else '없음'
-    action_choices = ['"reply"'] + [_gbnf_quote(k) for k in label_map]
-    system = (
-        "당신은 현재 인터넷이 끊긴 오프라인 상태의 가정용 로봇 '제이크'입니다.\n"
-        f"등록된 방: {room_text}.\n"
-        "반드시 아래 두 줄 형식으로만 답하세요:\n"
-        "ACTION: <허용된 라벨>\n"
-        "REPLY: <자연스럽고 짧은 1문장 한국어 안내>\n\n"
-        "규칙:\n"
-        "- 멈춤/기다림/취소 -> stop, 따라오기 -> follow, 순찰/집 둘러보기 -> patrol:normal (가볍게=light, 꼼꼼히=thorough)\n"
-        "- 등록된 방 이동 또는 충전 요청 -> nav:<방이름>, 복구 -> recovery, 위치 확인 -> reloc:auto\n"
-        "- 날씨·뉴스·검색 등 인터넷이 필요한 질문 -> ACTION: reply (인터넷이 연결되지 않아 확인할 수 없다고 정중히 1문장 안내, 절대 지어내지 마세요)\n"
-        "- 일반 대화 -> ACTION: reply (짧고 친절한 1문장 한국어 답변)"
-    )
-    grammar = (
-        'root ::= "ACTION: " action "\\nREPLY: " reply\n'
-        'action ::= ' + ' | '.join(action_choices) + '\n'
-        'reply ::= [^\\n]{4,140}\n'
-    )
+    system, grammar = _build_offline_prompt_and_grammar(label_map, locations)
+    clean_utterance = utterance.replace('\n', ' ')
     result = client.complete_grammar(
         system=system,
-        user=utterance,
+        user=f'입력: "{clean_utterance}"',
         grammar=grammar,
-        max_tokens=80,
+        max_tokens=96,
         timeout_s=timeout_s,
     )
     if result is None:
@@ -570,6 +702,15 @@ def resolve_offline_local_slm(
 
     if action != 'reply' and action in label_map:
         tool_name, arguments = label_map[action]
+        if (
+            tool_name == 'request_navigation'
+            and not _is_single_grounded_navigation(
+                utterance,
+                str(arguments.get('location', '')),
+                locations,
+            )
+        ):
+            return None
         decision = AgentDecision(
             type='tool_call',
             message=_TOOL_PROPOSAL_MESSAGES.get(tool_name, 'Manager에 작업 실행을 요청할게요.'),

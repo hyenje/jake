@@ -195,12 +195,16 @@ def test_addressee_uses_local_slm_first_and_falls_back_to_openai():
     '내일 아침에 순찰해줘',
 ])
 def test_fast_path_prefilter_defers_traps_and_complex_turns_to_cloud(utterance):
+    called = []
+
     def must_not_call(*args, **kwargs):
-        raise AssertionError('Prefilter should have deferred directly to cloud')
+        called.append((args, kwargs))
+        return _fake_completion('stop')
 
     client = LocalSLMClient(transport=must_not_call)
     req = _speech_request(utterance)
     assert route_speech_fast_path(client, req, SPEECH_MISSION_TOOLS) is None
+    assert called == [], f'Prefilter should have deferred {utterance!r} directly to cloud'
 
 
 @pytest.mark.parametrize('utterance,label,expected_tool,expected_args', [
@@ -342,3 +346,85 @@ def test_settings_and_factory_wire_local_slm_cleanly():
         assert health['local_slm']['model'] == 'Qwen3.5-2B-Q4_K_M'
     finally:
         runtime.close()
+
+
+def test_router_prompt_omits_examples_for_disabled_tools():
+    from malbut_agent_server.local_slm import _build_router_prompt_and_grammar
+
+    system, grammar, label_map = _build_router_prompt_and_grammar(
+        frozenset({'cancel_voice_mission'}),
+        ('거실', '주방'),
+    )
+    assert list(label_map) == ['stop']
+    assert '"stop"' in grammar and '"follow"' not in grammar and '"nav:거실"' not in grammar
+    assert '-> stop' in system
+    assert '-> follow' not in system
+    assert '-> patrol:' not in system
+    assert '-> nav:거실' not in system
+    assert '-> reloc:auto' not in system
+    assert '-> recovery' not in system
+    assert '-> cloud' in system
+
+
+def test_router_rejects_ungrounded_navigation_location_and_falls_back_to_cloud():
+    cloud = _RecordingCloudProvider(reply_text='화장실은 지도에 없어요.')
+    # Simulate a local SLM hallucinating a registered room ("주방") for an unregistered room ("화장실").
+    local_client = LocalSLMClient(transport=lambda u, p, t: _fake_completion('nav:주방'))
+    orch = _make_orchestrator(cloud, local_client)
+    try:
+        session = orch.conversation_store.resume_or_create('owner')
+        req = SpeechAgentRequest(
+            request_id='req-ungrounded',
+            user_id='owner',
+            conversation_id=session.conversation_id,
+            turn_id='turn-ungrounded',
+            utterance='화장실로 가줘',
+            robot_state=RobotState(),
+            available_tools=SPEECH_MISSION_TOOLS,
+            navigation_locations=('거실', '주방', '안방', '충전소'),
+        )
+        result = orch.handle(req)
+        assert cloud.calls == 1
+        assert result.provider_result.provider == 'openai-stub'
+        assert result.decision.message == '화장실은 지도에 없어요.'
+    finally:
+        orch.close()
+
+
+@pytest.mark.parametrize('utterance,label,expected_loc', [
+    ('부엌으로 가줘', 'nav:주방', '주방'),
+    ('충전하러 가줘', 'nav:충전소', '충전소'),
+])
+def test_router_accepts_grounded_navigation_aliases(utterance, label, expected_loc):
+    client = LocalSLMClient(transport=lambda u, p, t: _fake_completion(label))
+    req = _speech_request(utterance)
+    routed = route_speech_fast_path(client, req, SPEECH_MISSION_TOOLS)
+    assert routed is not None
+    assert routed.decision.tool_name == 'request_navigation'
+    assert routed.decision.arguments == {'location': expected_loc}
+
+
+def test_offline_prompt_omits_disabled_tools_and_rejects_ungrounded_navigation():
+    from malbut_agent_server.local_slm import _build_offline_prompt_and_grammar
+
+    system, grammar = _build_offline_prompt_and_grammar(
+        {'stop': ('cancel_voice_mission', {})},
+        ('거실', '주방'),
+    )
+    assert '"stop"' in grammar and '"follow"' not in grammar and '"nav:거실"' not in grammar
+    assert 'ACTION: stop' in system
+    assert 'ACTION: follow' not in system
+    assert 'ACTION: nav:거실' not in system
+    assert 'ACTION: reply' in system
+
+    client = LocalSLMClient(
+        transport=lambda u, p, t: _fake_completion('ACTION: nav:주방\nREPLY: 주방으로 이동할게요.'),
+    )
+    req = _speech_request('화장실로 가줘')
+    assert resolve_offline_local_slm(client, req, SPEECH_MISSION_TOOLS) is None
+
+
+def test_router_rejects_ambiguous_multi_location_navigation():
+    client = LocalSLMClient(transport=lambda u, p, t: _fake_completion('nav:주방'))
+    req = _speech_request('거실 주방 다 가줘')
+    assert route_speech_fast_path(client, req, SPEECH_MISSION_TOOLS) is None
