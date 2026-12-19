@@ -1,6 +1,8 @@
 """Unit tests for local SLM client, addressee, fast-path router, and offline fallback."""
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -17,6 +19,7 @@ from malbut_agent_server.local_slm import (
     route_speech_fast_path,
 )
 from malbut_agent_server.memory import SQLiteMemoryStore
+from malbut_agent_server.orchestration import local_clock_reply
 from malbut_agent_server.orchestrator import AgentOrchestrator
 from malbut_agent_server.providers.base import AgentProvider, ProviderError
 from malbut_agent_server.providers.openai_responses import OpenAIResponsesProvider
@@ -428,3 +431,134 @@ def test_router_rejects_ambiguous_multi_location_navigation():
     client = LocalSLMClient(transport=lambda u, p, t: _fake_completion('nav:주방'))
     req = _speech_request('거실 주방 다 가줘')
     assert route_speech_fast_path(client, req, SPEECH_MISSION_TOOLS) is None
+
+
+@pytest.mark.parametrize('utterance', [
+    '안녕 제이크',
+    '고마워',
+    '화장실로 가줘',
+    '오늘 저녁 메뉴 뭐가 좋을까?',
+    '오늘 기분이 꽤 좋네',
+    '이리 와',
+])
+def test_router_positive_signal_gate_skips_slm_for_non_commands_and_unknown_rooms(utterance):
+    called = []
+
+    def must_not_call(*args, **kwargs):
+        called.append((args, kwargs))
+        return _fake_completion('cloud')
+
+    client = LocalSLMClient(transport=must_not_call)
+    req = _speech_request(utterance, locations=('거실', '주방', '안방', '충전소'))
+    assert route_speech_fast_path(client, req, SPEECH_MISSION_TOOLS) is None
+    assert called == [], f'Positive signal gate should skip SLM for {utterance!r}'
+
+
+@pytest.mark.parametrize('utterance', [
+    '멈춰',
+    '정지',
+    '그만해',
+    '따라오지 마',
+])
+def test_router_deterministic_urgent_stop_skips_slm_in_zero_ms(utterance):
+    called = []
+
+    def must_not_call(*args, **kwargs):
+        called.append((args, kwargs))
+        return _fake_completion('stop')
+
+    client = LocalSLMClient(transport=must_not_call)
+    req = _speech_request(utterance)
+    routed = route_speech_fast_path(client, req, SPEECH_MISSION_TOOLS)
+    assert called == []
+    assert routed is not None
+    assert routed.provider == LOCAL_SLM_ROUTER_PROVIDER
+    assert routed.model == 'deterministic-stop'
+    assert routed.latency_ms == 0.0
+    assert routed.decision.tool_name == 'cancel_voice_mission'
+
+
+def test_local_clock_reply_formats_kst_time_date_weekday_and_tone():
+    kst = ZoneInfo('Asia/Seoul')
+    snap_polite = SimpleNamespace(pending=None, source={}, context={})
+    snap_casual = SimpleNamespace(
+        pending=None,
+        source={},
+        context={'response_settings': {'tone': '친근한 반말'}},
+    )
+    dt_pm = datetime(2026, 12, 20, 14, 25, tzinfo=kst)
+    dt_on_hour = datetime(2026, 12, 20, 9, 0, tzinfo=kst)
+
+    res_time = local_clock_reply(_speech_request('지금 몇 시야?'), snap_polite, now=dt_pm)
+    assert res_time is not None
+    assert res_time.provider == 'malbut-dialogue'
+    assert res_time.model == 'local-clock-v1'
+    assert res_time.latency_ms == 0.0
+    assert res_time.decision.message == '지금은 오후 2시 25분이에요.'
+
+    res_hour = local_clock_reply(_speech_request('제이크 지금 몇 시야'), snap_casual, now=dt_on_hour)
+    assert res_hour is not None
+    assert res_hour.decision.message == '지금은 오전 9시야.'
+
+    res_date = local_clock_reply(_speech_request('오늘 며칠이야?'), snap_polite, now=dt_pm)
+    assert res_date is not None
+    assert res_date.decision.message == '오늘은 12월 20일 일요일이에요.'
+
+    res_day = local_clock_reply(_speech_request('오늘 무슨 요일이야?'), snap_casual, now=dt_pm)
+    assert res_day is not None
+    assert res_day.decision.message == '오늘은 일요일이야.'
+
+    res_utc = local_clock_reply(
+        _speech_request('현재 시간 알려줘'),
+        snap_polite,
+        now=datetime(2026, 12, 20, 0, 5, tzinfo=timezone.utc),
+    )
+    assert res_utc is not None
+    assert res_utc.decision.message == '지금은 오전 9시 5분이에요.'
+
+
+@pytest.mark.parametrize('utterance', [
+    '뉴욕 지금 몇 시야?',
+    '아까 몇 시에 순찰했어?',
+    '내일 몇 시에 깨워줘',
+    '아침 7시 알람 맞춰줘',
+    '전에 우리가 잡았던 전시 약속은 무슨 요일이었지?',
+    '어제 며칠이었어?',
+])
+def test_local_clock_reply_ignores_non_current_or_complex_time_queries(utterance):
+    snap = SimpleNamespace(pending=None, source={}, context={})
+    assert local_clock_reply(_speech_request(utterance), snap) is None
+
+
+def test_orchestrator_answers_local_clock_in_zero_ms_even_when_cloud_is_offline():
+    cloud = _RecordingCloudProvider(error=ProviderError('network unreachable'))
+    local_calls = []
+
+    def must_not_call(*args, **kwargs):
+        local_calls.append((args, kwargs))
+        return _fake_completion('cloud')
+
+    local_client = LocalSLMClient(transport=must_not_call)
+    orch = _make_orchestrator(cloud, local_client)
+    try:
+        session = orch.conversation_store.resume_or_create('owner')
+        req = SpeechAgentRequest(
+            request_id='req-clock',
+            user_id='owner',
+            conversation_id=session.conversation_id,
+            turn_id='turn-clock',
+            utterance='지금 몇 시야?',
+            robot_state=RobotState(),
+            available_tools=SPEECH_MISSION_TOOLS,
+            navigation_locations=('거실', '주방'),
+        )
+        result = orch.handle(req)
+        assert cloud.calls == 0
+        assert local_calls == []
+        assert result.provider_result.provider == 'malbut-dialogue'
+        assert result.provider_result.model == 'local-clock-v1'
+        assert result.decision.type == 'message'
+        assert '지금은 ' in result.decision.message
+        assert '시' in result.decision.message
+    finally:
+        orch.close()

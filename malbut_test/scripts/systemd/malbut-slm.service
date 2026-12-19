@@ -1,0 +1,17 @@
+[Unit]
+Description=Malbut Local SLM Server (llama.cpp Qwen3.5-2B CUDA)
+After=network.target malbut-gpu-cap.service
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+SupplementaryGroups=video render
+Environment=LD_LIBRARY_PATH=/home/ubuntu/src/llama.cpp/build/bin:/usr/local/cuda-12.6/lib64
+ExecStart=/home/ubuntu/src/llama.cpp/build/bin/llama-server -m /home/ubuntu/.cache/malbut_slm/models/Qwen3.5-2B-Q4_K_M.gguf --host 127.0.0.1 --port 8081 -c 1536 -ngl 99 -np 1 --jinja -ctk q8_0 -ctv q8_0 -fa auto --reasoning-budget 0 --load-mode none --cache-ram 320 --no-ui
+Restart=on-failure
+RestartSec=5
+OOMScoreAdjust=200
+
+[Install]
+WantedBy=multi-user.target

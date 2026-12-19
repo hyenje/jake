@@ -5,7 +5,9 @@ import re
 import uuid
 from concurrent.futures import CancelledError
 from dataclasses import replace
+from datetime import datetime
 from typing import Any, Callable, Dict, Sequence
+from zoneinfo import ZoneInfo
 
 from malbut_agent_server.conversation import (
     BeginTurnToken,
@@ -40,6 +42,93 @@ from malbut_agent_server.weather import (
     current_temperature_reply,
     daily_forecast_reply,
 )
+
+
+_KST = ZoneInfo('Asia/Seoul')
+_KOREAN_WEEKDAYS = ('월요일', '화요일', '수요일', '목요일', '금요일', '토요일', '일요일')
+_CLOCK_PREFIX_RE = re.compile(
+    r'^(?:(?:제이크야|제이크|말벗아|말벗|저기|혹시|야)[,\s]+)*'
+)
+_CLOCK_TIME_RE = re.compile(
+    r'^(?:(?:지금|현재)\s*)?(?:(?:시간|시각)(?:이|은|는)?\s*)?'
+    r'(?:몇\s*시(?:\s*몇\s*분)?\s*'
+    r'(?:야|예요|에요|이야|이에요|인가요|인지|지|니'
+    r'|알려\s*줘|알려\s*주세요|말해\s*줘|말해\s*주세요)?'
+    r'|(?:지금|현재)\s*(?:시간|시각)\s*(?:좀\s*)?'
+    r'(?:알려\s*줘|알려\s*주세요|알려\s*줄래|말해\s*줘|말해\s*주세요|뭐야|뭐예요))$'
+)
+_CLOCK_DATE_RE = re.compile(
+    r'^오늘(?:은|이)?\s*(?:(?:몇\s*월\s*)?(?:며칠|몇\s*일)\s*'
+    r'(?:이야|이에요|예요|인가요|지|니|알려\s*줘|알려\s*주세요)?'
+    r'|날짜(?:\s*(?:가|는|좀))?\s*'
+    r'(?:뭐야|뭐예요|알려\s*줘|알려\s*주세요|알려\s*줄래|말해\s*줘))$'
+)
+_CLOCK_WEEKDAY_RE = re.compile(
+    r'^오늘(?:은|이)?\s*무슨\s*요일\s*'
+    r'(?:이야|이에요|예요|인가요|지|니|알려\s*줘|알려\s*주세요)?$'
+)
+
+
+def local_clock_reply(
+    request: AgentRequest,
+    snapshot: Any,
+    *,
+    now: datetime | None = None,
+) -> ProviderResult | None:
+    """Answer unambiguous local KST time/date/weekday queries in 0 ms (online & offline)."""
+    if (
+        not isinstance(request, SpeechAgentRequest)
+        or request.navigation_confirmation
+        or request.mapping_name_requested
+        or snapshot.pending is not None
+        or snapshot.source.get('settings_edit')
+    ):
+        return None
+    raw = (request.utterance or '').strip()
+    if not raw or len(raw) > 48:
+        return None
+    cleaned = _CLOCK_PREFIX_RE.sub('', raw).rstrip('?!.。！？~ ').strip()
+    if not cleaned:
+        return None
+
+    kind = None
+    if _CLOCK_TIME_RE.fullmatch(cleaned):
+        kind = 'time'
+    elif _CLOCK_DATE_RE.fullmatch(cleaned):
+        kind = 'date'
+    elif _CLOCK_WEEKDAY_RE.fullmatch(cleaned):
+        kind = 'weekday'
+    else:
+        return None
+
+    current = now.astimezone(_KST) if now is not None else datetime.now(_KST)
+    tone = (snapshot.context.get('response_settings') or {}).get('tone')
+    casual = tone == '친근한 반말'
+    if kind == 'time':
+        period = '오전' if current.hour < 12 else '오후'
+        hour12 = current.hour % 12 or 12
+        if current.minute == 0:
+            suffix = '시야.' if casual else '시예요.'
+            text = f'지금은 {period} {hour12}{suffix}'
+        else:
+            suffix = '분이야.' if casual else '분이에요.'
+            text = f'지금은 {period} {hour12}시 {current.minute}{suffix}'
+    elif kind == 'date':
+        weekday = _KOREAN_WEEKDAYS[current.weekday()]
+        suffix = '이야.' if casual else '이에요.'
+        text = f'오늘은 {current.month}월 {current.day}일 {weekday}{suffix}'
+    else:
+        weekday = _KOREAN_WEEKDAYS[current.weekday()]
+        suffix = '이야.' if casual else '이에요.'
+        text = f'오늘은 {weekday}{suffix}'
+
+    return ProviderResult(
+        AgentDecision('message', text, reason=f'local_clock:{kind}', confidence=1.0),
+        'malbut-dialogue',
+        'local-clock-v1',
+        0.0,
+        memory_supported=True,
+    )
 
 
 def thanks_after_answer(

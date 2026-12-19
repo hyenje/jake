@@ -27,6 +27,7 @@ from malbut_agent_server.offline_fallback import (
     _location_aliases,
     _NEGATED_STOP_MARKERS,
     _NEGATION_MARKERS,
+    is_urgent_stop_utterance,
 )
 from malbut_agent_server.schemas import (
     AgentDecision,
@@ -81,6 +82,32 @@ _CLOUD_ONLY_MARKERS = (
 _EXPLICIT_STOP_NEGATIONS = (
     '따라오지마', '그만따라와', '움직이지마', '순찰하지마',
 )
+
+# High-recall command roots so non-command turns skip local SLM in 0 ms.
+_TOOL_SIGNAL_MARKERS: Dict[str, Tuple[str, ...]] = {
+    'cancel_voice_mission': (
+        '멈춰', '멈추', '정지', '취소', '중지', '중단', '그만', '스톱', '스탑',
+        '기다려', '서라', '조용히', '따라오지마', '움직이지마', '순찰하지마',
+        'stop', 'cancel', 'halt', 'abort',
+    ),
+    'request_follow_person': (
+        '따라와', '따라가', '따라오', '따라다녀', '뒤따라', '쫓아와', '같이걷', '팔로우',
+        'follow',
+    ),
+    'request_patrol': (
+        '순찰', '둘러봐', '둘러보', '돌아봐', '돌아보', '한바퀴', '살펴봐', '살펴보',
+        'patrol',
+    ),
+    'request_relocalization': (
+        '위치', '보정', '재탐색', '재측위', '로컬라이', 'relocal',
+    ),
+    'request_recovery': (
+        '복구', '리커버리', '재시작', '다시시작', 'recover',
+    ),
+    'request_manual_control': (
+        '수동', '조작', '조종', '직접운전', '리모컨', 'manual', 'teleop',
+    ),
+}
 
 _TOOL_PROPOSAL_MESSAGES = {
     'cancel_voice_mission': '전면 작업의 취소를 요청할게요.',
@@ -479,6 +506,23 @@ def _build_router_prompt_and_grammar(
     return system, grammar, label_map
 
 
+def _has_router_command_signal(
+    utterance: str,
+    compact: str,
+    tool_set: frozenset[str],
+    locations: Tuple[str, ...],
+) -> bool:
+    """Return True only when the utterance mentions an enabled command or known destination."""
+    if 'request_navigation' in tool_set and locations:
+        for loc in locations:
+            if _is_navigation_location_grounded(utterance, loc):
+                return True
+    for tool_name, markers in _TOOL_SIGNAL_MARKERS.items():
+        if tool_name in tool_set and any(marker in compact for marker in markers):
+            return True
+    return False
+
+
 def route_speech_fast_path(
     client: LocalSLMClient,
     request: AgentRequest,
@@ -491,13 +535,34 @@ def route_speech_fast_path(
         return None
     tool_set = frozenset(available_tools)
     locations = _sanitize_locations(getattr(request, 'navigation_locations', None))
+    utterance = request.utterance.strip()
+    if 'cancel_voice_mission' in tool_set and is_urgent_stop_utterance(utterance):
+        decision = AgentDecision(
+            type='tool_call',
+            message=_TOOL_PROPOSAL_MESSAGES['cancel_voice_mission'],
+            tool_name='cancel_voice_mission',
+            arguments={},
+            reason='local_fastpath:cancel_voice_mission',
+            confidence=1.0,
+        )
+        decision.validate()
+        return ProviderResult(
+            decision=decision,
+            provider=LOCAL_SLM_ROUTER_PROVIDER,
+            model='deterministic-stop',
+            latency_ms=0.0,
+            memory_supported=False,
+        )
+    compact = _compact(utterance)
+    if not _has_router_command_signal(utterance, compact, tool_set, locations):
+        return None
     system, grammar, label_map = _build_router_prompt_and_grammar(tool_set, locations)
     if not label_map:
         return None
 
     result = client.complete_grammar(
         system=system,
-        user=request.utterance.strip(),
+        user=utterance,
         grammar=grammar,
         max_tokens=12,
         timeout_s=timeout_s,
