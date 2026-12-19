@@ -4,10 +4,11 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable
 from launch.substitutions import EnvironmentVariable, LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
-    """Keep startup idle; reuse the existing device credential file convention."""
+    """Keep startup idle by default; allow opt-in Bringup auto-start."""
     return LaunchDescription([
         DeclareLaunchArgument('backend_url', default_value=EnvironmentVariable(
             'HOMECAM_BACKEND_URL', default_value='')),
@@ -15,6 +16,14 @@ def generate_launch_description():
             'HOMECAM_DEVICE_TOKEN_FILE', default_value='')),
         DeclareLaunchArgument('map_directory', default_value=EnvironmentVariable(
             'HOMECAM_MAP_DIRECTORY', default_value='~/.ros/malbut/maps')),
+        DeclareLaunchArgument('auto_bringup', default_value=EnvironmentVariable(
+            'HOMECAM_AUTO_BRINGUP', default_value='false'),
+            choices=['true', 'false']),
+        DeclareLaunchArgument('auto_bringup_mode', default_value=EnvironmentVariable(
+            'HOMECAM_AUTO_BRINGUP_MODE', default_value='mapping'),
+            choices=['mapping', 'navigation']),
+        DeclareLaunchArgument('auto_bringup_map', default_value=EnvironmentVariable(
+            'HOMECAM_AUTO_BRINGUP_MAP', default_value='')),
         # Child Bringup processes inherit these even when configured through
         # launch arguments rather than shell exports. The token stays in a file.
         SetEnvironmentVariable('HOMECAM_BACKEND_URL', LaunchConfiguration('backend_url')),
@@ -30,5 +39,9 @@ def generate_launch_description():
                  'backend_url': LaunchConfiguration('backend_url'),
                  'token_file': LaunchConfiguration('token_file'),
                  'map_directory': LaunchConfiguration('map_directory'),
+                 'auto_bringup': ParameterValue(
+                     LaunchConfiguration('auto_bringup'), value_type=bool),
+                 'auto_bringup_mode': LaunchConfiguration('auto_bringup_mode'),
+                 'auto_bringup_map': LaunchConfiguration('auto_bringup_map'),
              }]),
     ])

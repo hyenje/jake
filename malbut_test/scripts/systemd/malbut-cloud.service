@@ -1,0 +1,21 @@
+[Unit]
+Description=Malbut real-robot cloud sync and managed Bringup
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/zsh %h/ros2_ws/src/malbut/scripts/run_cloud.zsh
+# Send SIGINT only to the launch leader so robot_cloud_sync cleanly tears down
+# its owned Bringup process group and relays final homecam heartbeats.
+KillMode=mixed
+KillSignal=SIGINT
+TimeoutStopSec=105
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:%h/.ros/malbut/cloud-service.log
+StandardError=append:%h/.ros/malbut/cloud-service.log
+
+[Install]
+WantedBy=default.target

@@ -70,6 +70,8 @@ HOMECAM_REQUEST_MAX_AGE_S = 3.0
 MAX_HOMECAM_REQUEST_BYTES = 16 * 1024
 HOMECAM_FAILURES = ('server_timeout', 'server_transport_error', 'server_auth_failed',
                     'server_invalid_settings')
+# Brief DDS discovery grace window before opt-in startup Bringup checks conflicts.
+AUTO_BRINGUP_DELAY_S = 2.0
 
 
 def validate_backend_url(value):
@@ -393,6 +395,25 @@ def panel_command(operation, payload):
     else:
         raise ValueError('Operation is not supported by the real robot')
     return validate_command(command)
+
+
+def auto_bringup_command(enabled, mode='mapping', map_id=''):
+    """Build the validated startup Bringup command when opt-in auto-start is enabled."""
+    if not enabled:
+        return None
+    if not isinstance(mode, str) or not isinstance(map_id, str):
+        raise ValueError('auto_bringup_mode and auto_bringup_map must be strings')
+    mode = mode.strip()
+    map_id = map_id.strip()
+    if mode == 'mapping':
+        if map_id:
+            raise ValueError('auto_bringup_map applies only to navigation mode')
+        return panel_command('runtime_start', {'mode': 'mapping'})
+    if mode == 'navigation':
+        if not map_id:
+            raise ValueError('auto_bringup_map is required for navigation auto-bringup')
+        return panel_command('runtime_start', {'mode': 'navigation', 'map': map_id})
+    raise ValueError('auto_bringup_mode must be mapping or navigation')
 
 
 def _floor_and_blocked(user_map, zones):
@@ -1019,12 +1040,20 @@ def main(args=None):
     executor.add_node(bridge.node)
     sync = None
     lock = None
+    auto_timer = None
     try:
         backend = bridge.node.declare_parameter(
             'backend_url', os.environ.get('HOMECAM_BACKEND_URL', '')).value
         token_file = bridge.node.declare_parameter(
             'token_file', os.environ.get('HOMECAM_DEVICE_TOKEN_FILE', '')).value
         interval = bridge.node.declare_parameter('sync_interval_s', 1.0).value
+        auto_bringup = bool(bridge.node.declare_parameter('auto_bringup', False).value)
+        auto_bringup_mode = str(bridge.node.declare_parameter(
+            'auto_bringup_mode', 'mapping').value)
+        auto_bringup_map = str(bridge.node.declare_parameter(
+            'auto_bringup_map', '').value)
+        initial_bringup = auto_bringup_command(
+            auto_bringup, auto_bringup_mode, auto_bringup_map)
         token = read_device_token(token_file)
         lock_directory = Path.home() / '.ros/malbut'
         lock_directory.mkdir(parents=True, exist_ok=True)
@@ -1037,7 +1066,26 @@ def main(args=None):
                          homecam=HomecamHeartbeatRelay(bridge.node),
                          voice=VoiceProfileRelay(bridge.node))
         sync.thread.start()
-        bridge.node.get_logger().info('Real robot cloud bridge started; no motion requested')
+        if initial_bringup is not None:
+            def _trigger_auto_bringup():
+                nonlocal auto_timer
+                if auto_timer is not None:
+                    auto_timer.cancel()
+                    auto_timer = None
+                if (not bridge.data.closed and bridge.runtime is not None
+                        and bridge.stopping_runtime is None
+                        and bridge.runtime.snapshot()['state'] == 'STOPPED'):
+                    bridge.node.get_logger().info(
+                        f'Auto-starting Bringup ({initial_bringup["mode"]})')
+                    bridge.submit(initial_bringup)
+
+            auto_timer = bridge.node.create_timer(
+                AUTO_BRINGUP_DELAY_S, _trigger_auto_bringup)
+            bridge.node.get_logger().info(
+                'Real robot cloud bridge started; Bringup auto-start scheduled')
+        else:
+            bridge.node.get_logger().info(
+                'Real robot cloud bridge started; no motion requested')
         executor.spin()
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
@@ -1045,6 +1093,8 @@ def main(args=None):
         # Ignore repeat SIGINT/SIGTERM during teardown so owned Bringup stops cleanly.
         previous_int = signal.signal(signal.SIGINT, signal.SIG_IGN)
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        if auto_timer is not None:
+            auto_timer.cancel()
         with bridge.data.lock:
             bridge.data.closed = True
         if sync is not None:

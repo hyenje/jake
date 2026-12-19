@@ -1,0 +1,19 @@
+[Unit]
+Description=Malbut resource monitor web viewer (port 8766)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/zsh %h/ros2_ws/src/malbut/scripts/run_resource_viewer.zsh
+KillMode=control-group
+KillSignal=SIGINT
+TimeoutStopSec=15
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:%h/.ros/malbut/resource-viewer.log
+StandardError=append:%h/.ros/malbut/resource-viewer.log
+
+[Install]
+WantedBy=default.target

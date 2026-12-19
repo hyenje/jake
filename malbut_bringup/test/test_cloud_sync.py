@@ -13,8 +13,8 @@ from urllib.error import HTTPError
 import pytest
 
 from malbut_bringup.cloud_sync import (
-    capability_manifests, CloudClient, CloudError, CloudSync, map_payload, NoRedirect,
-    panel_command, read_device_token, state_payload, validate_backend_url,
+    auto_bringup_command, capability_manifests, CloudClient, CloudError, CloudSync, map_payload,
+    NoRedirect, panel_command, read_device_token, state_payload, validate_backend_url,
 )
 from malbut_bringup.web_panel import PanelData
 from malbut_bringup.web_runtime import SavedMapCatalog
@@ -630,3 +630,21 @@ def test_close_interrupts_transport_before_joining_worker():
     assert order == ['client_close', 'joined']
     assert not sync.thread.is_alive()
     bridge.node.get_logger.return_value.warning.assert_not_called()
+
+
+def test_auto_bringup_command_stays_disabled_by_default_and_validates_modes():
+    """Opt-in auto-bringup reuses the validated runtime_start contract."""
+    assert auto_bringup_command(False, 'navigation', 'home.yaml') is None
+    assert auto_bringup_command(True) == {'command': 'bringup_start', 'mode': 'mapping'}
+    assert auto_bringup_command(True, 'navigation', 'home.yaml') == {
+        'command': 'bringup_start', 'mode': 'navigation', 'map': 'home.yaml'}
+    assert auto_bringup_command(True, 'navigation', '@blank') == {
+        'command': 'bringup_start', 'mode': 'navigation', 'map': '@blank'}
+    with pytest.raises(ValueError, match='navigation mode'):
+        auto_bringup_command(True, 'mapping', 'home.yaml')
+    with pytest.raises(ValueError, match='required'):
+        auto_bringup_command(True, 'navigation', '')
+    with pytest.raises(ValueError, match='mapping or navigation'):
+        auto_bringup_command(True, 'invalid', '')
+    with pytest.raises(ValueError):
+        auto_bringup_command(True, 'navigation', '../escape.yaml')

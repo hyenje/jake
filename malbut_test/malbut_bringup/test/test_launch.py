@@ -117,8 +117,10 @@ def _module_setup(name, context):
     return callback.execute(context)
 
 
-def test_cloud_launch_starts_only_outbound_bridge():
+def test_cloud_launch_starts_only_outbound_bridge(monkeypatch):
     """Cloud connectivity does not start hardware, navigation, or a local HTTP port."""
+    for name in ('HOMECAM_AUTO_BRINGUP', 'HOMECAM_AUTO_BRINGUP_MODE', 'HOMECAM_AUTO_BRINGUP_MAP'):
+        monkeypatch.delenv(name, raising=False)
     source = ROOT / 'malbut_bringup/launch/cloud.launch.py'
     spec = importlib.util.spec_from_file_location('cloud_launch', source)
     module = importlib.util.module_from_spec(spec)
@@ -135,12 +137,36 @@ def test_cloud_launch_starts_only_outbound_bridge():
     assert parameters['use_sim_time'] is False
     assert parameters['map_topic'] == '/map'
     assert parameters['token_file'] == '/protected/device.token'
+    assert parameters['auto_bringup'] is False
+    assert parameters['auto_bringup_mode'] == 'mapping'
+    assert parameters['auto_bringup_map'] == ''
     assert 'token' not in parameters and 'port' not in parameters
     for action in actions:
         if isinstance(action, SetEnvironmentVariable):
             action.execute(context)
     assert context.environment['HOMECAM_BACKEND_URL'] == 'https://robot.example.com'
     assert context.environment['HOMECAM_DEVICE_TOKEN_FILE'] == '/protected/device.token'
+
+
+def test_cloud_launch_supports_opt_in_auto_bringup(monkeypatch):
+    """Opt-in auto_bringup parameters pass cleanly through cloud.launch.py."""
+    for name in ('HOMECAM_AUTO_BRINGUP', 'HOMECAM_AUTO_BRINGUP_MODE', 'HOMECAM_AUTO_BRINGUP_MAP'):
+        monkeypatch.delenv(name, raising=False)
+    source = ROOT / 'malbut_bringup/launch/cloud.launch.py'
+    spec = importlib.util.spec_from_file_location('cloud_launch_auto', source)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    context = _context(
+        module, backend_url='https://robot.example.com',
+        token_file='/protected/device.token', map_directory='/maps',
+        auto_bringup='true', auto_bringup_mode='navigation', auto_bringup_map='home.yaml',
+    )
+    actions = module.generate_launch_description().entities
+    nodes = [action for action in actions if isinstance(action, Node)]
+    parameters = evaluate_parameters(context, nodes[0]._Node__parameters)[0]
+    assert parameters['auto_bringup'] is True
+    assert parameters['auto_bringup_mode'] == 'navigation'
+    assert parameters['auto_bringup_map'] == 'home.yaml'
 
 
 def test_camera_dds_profile_is_scoped_to_vendor_hardware(launch_module):
