@@ -22,16 +22,28 @@ class PreparedSpeech:
     chunks: tuple  # Immutable float32 bytes and sample rate, first segment only.
 
 
+DEFAULT_FIRST_MAX_CHARS = 24
+
+
 class LivePiperSynthesizer(PiperSynthesizer):
     """Normalize once, then synthesize bounded segments lazily at the selected rate."""
 
-    def __init__(self, model_path, *, threads=3, speed=0.9, max_chars=40):
+    def __init__(self, model_path, *, threads=3, speed=0.9, max_chars=40,
+                 first_max_chars=None):
         if type(max_chars) is not int or not 16 <= max_chars <= 512:
             raise ValueError('Piper max_chars must be an integer from 16 through 512')
+        if first_max_chars is None:
+            resolved_first = min(DEFAULT_FIRST_MAX_CHARS, max_chars)
+        else:
+            if type(first_max_chars) is not int or not 16 <= first_max_chars <= max_chars:
+                raise ValueError(
+                    'Piper first_max_chars must be an integer from 16 through max_chars')
+            resolved_first = first_max_chars
         super().__init__(model_path, threads=threads)
         self._speed = None
         self.set_speed(speed)
         self._max_chars = max_chars
+        self._first_max_chars = resolved_first
 
     def set_speed(self, speed):
         """Apply the next request's timing without reloading the ONNX voice."""
@@ -60,7 +72,8 @@ class LivePiperSynthesizer(PiperSynthesizer):
         # the loaded model and normalizer; values bind mutable synthesis knobs.
         return (str(self._path), id(self._voice), id(self._normalizer),
                 repr(self._synthesis), self._threads, self._speed,
-                self._max_chars, self.sample_rate, id(iter_speech_segments))
+                self._max_chars, self._first_max_chars, self.sample_rate,
+                id(iter_speech_segments))
 
     def plan(self, text, cancel_event):
         self._check_cancel(cancel_event)
@@ -72,7 +85,11 @@ class LivePiperSynthesizer(PiperSynthesizer):
             # Normalize the whole request before sentence splitting so number
             # labels and multiword lexicon entries retain their context.
             processed = self._normalizer(text)
-            segments = tuple(iter_speech_segments(processed, max_chars=self._max_chars))
+            segments = tuple(iter_speech_segments(
+                processed,
+                max_chars=self._max_chars,
+                first_max_chars=self._first_max_chars,
+            ))
             if not segments:
                 raise RuntimeError('Piper generated no audio')
             return SpeechPlan(text, segments, self._fingerprint())

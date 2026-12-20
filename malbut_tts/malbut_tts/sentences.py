@@ -47,11 +47,18 @@ def _sentence_boundary(text, start, limit):
     return None
 
 
-def _bounded_boundary(text, start, limit):
-    """Prefer the nearest whitespace/comma-like break before the hard limit."""
+def _bounded_boundary(text, start, limit, *, prefer_soft_break=False):
+    """Prefer a natural clause/comma or nearest whitespace break before limit."""
     first_content = start
     while text[first_content].isspace():
         first_content += 1
+    if prefer_soft_break and limit - first_content >= 12:
+        for index in range(limit - 1, first_content + 9, -1):
+            if text[index] in _SOFT_BREAKS:
+                end = index + 1
+                while end < limit and text[end].isspace():
+                    end += 1
+                return end
     for end in range(limit, first_content + 1, -1):
         if text[end - 1].isspace() or text[end - 1] in _SOFT_BREAKS:
             # A CRLF is one boundary when there is room to keep it together.
@@ -63,11 +70,14 @@ def _bounded_boundary(text, start, limit):
     return limit
 
 
-def _segment_ends(text, max_chars, last_content):
+def _segment_ends(text, max_chars, last_content, first_max_chars=None):
     """Compute boundaries with constant storage and reject stranded spacing."""
+    first_limit = max_chars if first_max_chars is None else first_max_chars
     start = 0
+    first_segment = True
     while start < len(text):
-        limit = min(start + max_chars, len(text))
+        seg_limit = first_limit if first_segment else max_chars
+        limit = min(start + seg_limit, len(text))
         # Keep at least the final content character with trailing whitespace.
         if limit < len(text):
             limit = min(limit, last_content)
@@ -79,12 +89,16 @@ def _segment_ends(text, max_chars, last_content):
         end = _sentence_boundary(text, start, limit)
         if end is None:
             end = (limit if limit == len(text)
-                   else _bounded_boundary(text, start, limit))
+                   else _bounded_boundary(
+                       text, start, limit,
+                       prefer_soft_break=(first_segment and first_max_chars is not None),
+                   ))
         yield end
         start = end
+        first_segment = False
 
 
-def iter_speech_segments(text, max_chars=80):
+def iter_speech_segments(text, max_chars=80, *, first_max_chars=None):
     """Yield original substrings, in order, without an intermediate chunk list.
 
     For text containing a non-whitespace character, every yielded segment
@@ -113,6 +127,10 @@ def iter_speech_segments(text, max_chars=80):
         raise TypeError('Speech text must be a string')
     if type(max_chars) is not int or not 16 <= max_chars <= 512:
         raise ValueError('max_chars must be an integer from 16 through 512')
+    if first_max_chars is not None and (
+            type(first_max_chars) is not int
+            or not 16 <= first_max_chars <= max_chars):
+        raise ValueError('first_max_chars must be an integer from 16 through max_chars')
     if not text or text.isspace():
         return
 
@@ -129,9 +147,9 @@ def iter_speech_segments(text, max_chars=80):
 
     # Validate the exact partition without allocating or retaining substrings.
     # Recomputing cheap boundaries keeps storage constant and errors atomic.
-    for _ in _segment_ends(text, max_chars, last_content):
+    for _ in _segment_ends(text, max_chars, last_content, first_max_chars):
         pass
     start = 0
-    for end in _segment_ends(text, max_chars, last_content):
+    for end in _segment_ends(text, max_chars, last_content, first_max_chars):
         yield text[start:end]
         start = end

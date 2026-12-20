@@ -462,10 +462,10 @@ def _build_router_prompt_and_grammar(
         label_lines.append('- reloc:auto / reloc:global: 현재 위치 확인/보정 (전체 탐색 요청 시 global)')
     if 'request_recovery' in tool_set:
         label_map['recovery'] = ('request_recovery', {})
-        label_lines.append('- recovery: 로봇 복구')
+        label_lines.append('- recovery: 로봇 복구 / 수동 복구 실행')
     if 'request_manual_control' in tool_set:
         label_map['manual'] = ('request_manual_control', {})
-        label_lines.append('- manual: 수동 조작 시작')
+        label_lines.append('- manual: 수동 조작(직접 조종) 모드 시작 (복구 요청 제외)')
 
     positive_examples = [
         ('stop', '"멈춰" -> stop'),
@@ -476,6 +476,7 @@ def _build_router_prompt_and_grammar(
         ('patrol:thorough', '"구석구석 꼼꼼히 순찰해줘" -> patrol:thorough'),
         ('reloc:auto', '"현재 위치 잡아줘" -> reloc:auto'),
         ('recovery', '"로봇 복구해줘" -> recovery'),
+        ('recovery', '"로봇의 수동 복구 동작 실행해줘" -> recovery'),
     ]
     example_lines = [line for key, line in positive_examples if key in label_map]
     if locations and 'request_navigation' in tool_set:
@@ -575,6 +576,8 @@ def route_speech_fast_path(
 
     tool_name, arguments = label_map[label]
     if tool_name not in tool_set:
+        return None
+    if tool_name == 'request_manual_control' and '복구' in compact:
         return None
     if (
         tool_name == 'request_navigation'

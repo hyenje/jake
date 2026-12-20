@@ -139,3 +139,28 @@ def test_deterministic_mixed_text_property_cases():
         for _ in range(60):
             text = '시작' + ''.join(random.choice(atoms) for _ in range(180)) + '끝'
             assert_lossless(text, limit)
+
+
+def test_first_max_chars_bounds_first_segment_prefers_clause_comma_and_is_prefix_invariant():
+    weather = '내일 서울 종로구는 최고 이십일도, 최저 십삼도로 맑을 예정이에요. 강수확률은 낮아요.'
+    segs = list(iter_speech_segments(weather, 40, first_max_chars=24))
+    assert ''.join(segs) == weather
+    assert segs[0] == '내일 서울 종로구는 최고 이십일도, '
+    assert len(segs[0]) <= 24 and all(len(s) <= 40 for s in segs[1:])
+
+    long_ko = '굽는 시간을 줄이거나 오븐 온도를 낮추면 속이 과하게 마르는 것을 훨씬 덜 수 있기 때문입니다.'
+    full_segs = list(iter_speech_segments(long_ko, 40, first_max_chars=24))
+    assert ''.join(full_segs) == long_ko
+    assert len(full_segs[0]) <= 24 and 24 < len(full_segs[1]) <= 40
+    # Any prefix past 24 chars with trailing non-whitespace freezes segment 0 verbatim.
+    for cut in range(25, len(long_ko) + 1):
+        prefix = long_ko[:cut]
+        if any(not c.isspace() for c in prefix[24:]):
+            pref_segs = list(iter_speech_segments(prefix, 40, first_max_chars=24))
+            assert pref_segs[0] == full_segs[0]
+
+
+@pytest.mark.parametrize('bad', [15, 41, True, 24.0, '24'])
+def test_invalid_first_max_chars_rejected(bad):
+    with pytest.raises(ValueError, match='first_max_chars'):
+        next(iter_speech_segments('안녕하세요.', 40, first_max_chars=bad))

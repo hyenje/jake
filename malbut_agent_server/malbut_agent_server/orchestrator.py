@@ -60,6 +60,7 @@ from malbut_agent_server.orchestration import (
     effective_request as resolve_effective_request,
     fresh_safety_request,
     local_clock_reply,
+    local_greeting_reply,
     request_fingerprint,
     thanks_after_answer,
 )
@@ -660,6 +661,12 @@ class AgentOrchestrator:
             and (clock_reply := local_clock_reply(request, memory_snapshot)) is not None
         ):
             provider_result = clock_reply
+        elif (
+            server_clarification is None
+            and request.utterance == effective_request.utterance
+            and (greet_reply := local_greeting_reply(request, memory_snapshot)) is not None
+        ):
+            provider_result = greet_reply
         elif server_clarification is None:
             if self.robot_state_source is not None and set(model_request.available_tools) - {
                 'get_weather', 'set_weather_location',

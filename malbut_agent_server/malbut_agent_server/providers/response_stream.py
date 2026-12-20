@@ -7,10 +7,10 @@ from malbut_agent_server.mission_audio import TEXT_IDS
 from malbut_agent_server.providers.base import ProviderError
 
 _PREFETCHABLE_DECISION_TYPES = frozenset({'message', 'clarification'})
-# Default LivePiperSynthesizer segment ceiling. Pure-Korean prefixes past this
-# length with an internal soft break already freeze segment 0 verbatim.
-_EARLY_CLAUSE_MAX_CHARS = 40
-_PURE_KOREAN_CLAUSE_RE = re.compile(r'^[가-힣 ,，、·]+$')
+# Default LivePiperSynthesizer first-segment ceiling. Pure-Korean prefixes past
+# this length with an internal soft break already freeze segment 0 verbatim.
+_EARLY_CLAUSE_MAX_CHARS = 24
+_PURE_KOREAN_CLAUSE_RE = re.compile(r'^[가-힣 ,，、·‘’]+$')
 
 
 def _reject_constant(_value):

@@ -1,5 +1,7 @@
 """Read-only tool follow-up synthesis and standalone courtesy replies."""
 
+from __future__ import annotations
+
 import copy
 import re
 import uuid
@@ -67,6 +69,46 @@ _CLOCK_WEEKDAY_RE = re.compile(
     r'^오늘(?:은|이)?\s*무슨\s*요일\s*'
     r'(?:이야|이에요|예요|인가요|지|니|알려\s*줘|알려\s*주세요)?$'
 )
+
+
+_GREETING_SUFFIX_RE = re.compile(
+    r'(?:[,\s]+(?:제이크야|제이크|말벗아|말벗))+$'
+)
+_GREETING_RE = re.compile(
+    r'^(?:안녕(?:하세(?:요)?|하신가요)?|반가워(?:요)?|반갑습니다|하이|헬로(?:우)?'
+    r'|좋은\s*(?:아침|오후|저녁|밤)(?:이야|이에요|예요)?)$'
+)
+
+
+def local_greeting_reply(
+    request: AgentRequest,
+    snapshot: Any,
+) -> ProviderResult | None:
+    """Answer bare standalone voice greetings in 0 ms without cloud latency."""
+    if (
+        not isinstance(request, SpeechAgentRequest)
+        or request.navigation_confirmation
+        or request.mapping_name_requested
+        or snapshot.pending is not None
+        or snapshot.source.get('settings_edit')
+    ):
+        return None
+    raw = (request.utterance or '').strip()
+    if not raw or len(raw) > 24:
+        return None
+    cleaned = _CLOCK_PREFIX_RE.sub('', raw).rstrip('?!.。！？~ ').strip()
+    cleaned = _GREETING_SUFFIX_RE.sub('', cleaned).rstrip('?!.。！？~, ').strip()
+    if not cleaned or not _GREETING_RE.fullmatch(cleaned):
+        return None
+    tone = (snapshot.context.get('response_settings') or {}).get('tone')
+    text = '안녕! 무엇을 도와줄까?' if tone == '친근한 반말' else '안녕하세요! 무엇을 도와드릴까요?'
+    return ProviderResult(
+        AgentDecision('message', text, reason='local_greeting', confidence=1.0),
+        'malbut-dialogue',
+        'local-greeting-v1',
+        0.0,
+        memory_supported=True,
+    )
 
 
 def local_clock_reply(

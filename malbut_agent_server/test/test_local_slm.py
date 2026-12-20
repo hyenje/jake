@@ -19,7 +19,7 @@ from malbut_agent_server.local_slm import (
     route_speech_fast_path,
 )
 from malbut_agent_server.memory import SQLiteMemoryStore
-from malbut_agent_server.orchestration import local_clock_reply
+from malbut_agent_server.orchestration import local_clock_reply, local_greeting_reply
 from malbut_agent_server.orchestrator import AgentOrchestrator
 from malbut_agent_server.providers.base import AgentProvider, ProviderError
 from malbut_agent_server.providers.openai_responses import OpenAIResponsesProvider
@@ -562,3 +562,27 @@ def test_orchestrator_answers_local_clock_in_zero_ms_even_when_cloud_is_offline(
         assert '시' in result.decision.message
     finally:
         orch.close()
+
+
+def test_router_blocks_manual_control_misroute_on_manual_recovery_utterance():
+    client = LocalSLMClient(transport=lambda u, p, t: _fake_completion('manual'))
+    req = _speech_request('로봇의 수동 복구 동작을 한 번 실행해 줘.')
+    assert route_speech_fast_path(client, req, SPEECH_MISSION_TOOLS) is None
+
+
+def test_local_greeting_reply_handles_bare_greetings_and_skips_sentences():
+    snap_polite = SimpleNamespace(pending=None, source={}, context={})
+    snap_casual = SimpleNamespace(
+        pending=None,
+        source={},
+        context={'response_settings': {'tone': '친근한 반말'}},
+    )
+    res_p = local_greeting_reply(_speech_request('안녕 제이크'), snap_polite)
+    assert res_p is not None and res_p.model == 'local-greeting-v1'
+    assert res_p.decision.message == '안녕하세요! 무엇을 도와드릴까요?'
+
+    res_c = local_greeting_reply(_speech_request('제이크야 하이!'), snap_casual)
+    assert res_c is not None and res_c.decision.message == '안녕! 무엇을 도와줄까?'
+
+    for non_bare in ('안녕 기분 어때?', '안녕, 오늘 날씨 어때?', '방으로 좀 가 줘.'):
+        assert local_greeting_reply(_speech_request(non_bare), snap_polite) is None

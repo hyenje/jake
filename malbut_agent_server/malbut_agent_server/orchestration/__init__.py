@@ -4,6 +4,7 @@ from malbut_agent_server.orchestration.followups import (
     answer_homecam,
     answer_weather,
     local_clock_reply,
+    local_greeting_reply,
     thanks_after_answer,
 )
 from malbut_agent_server.orchestration.memory_admission import (
@@ -38,6 +39,7 @@ __all__ = [
     'effective_request',
     'fresh_safety_request',
     'local_clock_reply',
+    'local_greeting_reply',
     'request_fingerprint',
     'thanks_after_answer',
 ]

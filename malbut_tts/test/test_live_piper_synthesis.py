@@ -185,7 +185,27 @@ def test_empty_later_segment_is_an_error_not_silent_truncation():
     {'speed': 0.49}, {'speed': 2.01}, {'speed': True}, {'speed': None},
     {'speed': float('nan')}, {'speed': float('inf')}, {'speed': '1.2'},
     {'max_chars': 15}, {'max_chars': 513}, {'max_chars': True}, {'max_chars': 40.0},
+    {'first_max_chars': 15}, {'first_max_chars': 41}, {'first_max_chars': True},
 ])
 def test_invalid_timing_options_fail_before_model_loading(options):
     with pytest.raises(ValueError):
         LivePiperSynthesizer('/missing.onnx', **options)
+
+
+def test_early_clause_prefetch_hits_on_first_24_char_segment():
+    seen = []
+
+    def synthesize(text, _):
+        seen.append(text)
+        yield SimpleNamespace(audio_float_array=np.ones(100, dtype=np.float32))
+
+    engine = prepared(SimpleNamespace(synthesize=synthesize))
+    engine._normalizer = lambda value: value
+    full = '굽는 시간을 줄이거나 오븐 온도를 낮추면 속이 마르는 것을 덜 수 있기 때문입니다.'
+    prefix = full[:26]
+    prep = engine.prepare_first(prefix, Event(), max_bytes=1024 * 1024)
+    assert len(prep.plan.segments[0]) <= 24
+    stream, hit = engine.resume_prepared(full, Event(), prep)
+    assert hit is True
+    list(stream)
+    assert ''.join(seen) == full
